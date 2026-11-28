@@ -3,6 +3,7 @@ package com.pinnacle.smsorganizer.data.repository
 import com.pinnacle.smsorganizer.data.model.SmsCategory
 import com.pinnacle.smsorganizer.data.model.SmsConversation
 import com.pinnacle.smsorganizer.data.model.SmsMessage
+import com.pinnacle.smsorganizer.data.provider.SmsSendResult
 import kotlinx.coroutines.flow.Flow
 
 interface SmsRepository {
@@ -25,6 +26,10 @@ interface SmsRepository {
     suspend fun markConversationRead(threadId: Long, isRead: Boolean)
 
     suspend fun togglePinConversation(threadId: Long, isPinned: Boolean)
+
+    suspend fun sendSms(address: String, body: String): SmsSendResult
+
+    suspend fun retrySms(messageId: Long, address: String, body: String): SmsSendResult
 
     fun hasSmsPermission(): Boolean
 

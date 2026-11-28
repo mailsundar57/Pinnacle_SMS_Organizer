@@ -5,9 +5,12 @@ import com.pinnacle.smsorganizer.data.local.CategoryOverrideEntity
 import com.pinnacle.smsorganizer.data.local.ThreadStateDao
 import com.pinnacle.smsorganizer.data.local.ThreadStateEntity
 import com.pinnacle.smsorganizer.data.model.SmsCategory
+import com.pinnacle.smsorganizer.data.model.SmsDeliveryStatus
 import com.pinnacle.smsorganizer.data.provider.ContactReader
 import com.pinnacle.smsorganizer.data.provider.RawSms
 import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
+import com.pinnacle.smsorganizer.data.provider.SmsSendResult
+import com.pinnacle.smsorganizer.data.provider.SmsSender
 import com.pinnacle.smsorganizer.data.repository.SmsRepositoryImpl
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -112,6 +115,21 @@ class FakeSmsProviderReader(
     fun setPermission(granted: Boolean) {
         hasPerm = granted
     }
+
+    fun setDefault(defaultApp: Boolean) {
+        isDefault = defaultApp
+    }
+}
+
+class FakeSmsSender : SmsSender(null) {
+    data class Call(val address: String, val body: String, val existingMessageId: Long?)
+    val calls = mutableListOf<Call>()
+    var nextResult: SmsSendResult = SmsSendResult.Queued(null)
+
+    override fun sendSms(phoneNumber: String, text: String, existingMessageId: Long?): SmsSendResult {
+        calls.add(Call(phoneNumber, text, existingMessageId))
+        return nextResult
+    }
 }
 
 class FakeContactReader : ContactReader(null) {
@@ -132,6 +150,7 @@ class SmsRepositoryTest {
     private lateinit var threadStateDao: FakeThreadStateDao
     private lateinit var fakeSmsReader: FakeSmsProviderReader
     private lateinit var fakeContactReader: FakeContactReader
+    private lateinit var fakeSmsSender: FakeSmsSender
     private lateinit var repository: SmsRepositoryImpl
 
     @Before
@@ -140,12 +159,14 @@ class SmsRepositoryTest {
         threadStateDao = FakeThreadStateDao()
         fakeSmsReader = FakeSmsProviderReader()
         fakeContactReader = FakeContactReader()
+        fakeSmsSender = FakeSmsSender()
 
         repository = SmsRepositoryImpl(
             smsProviderReader = fakeSmsReader,
             contactReader = fakeContactReader,
             categoryOverrideDao = categoryOverrideDao,
             threadStateDao = threadStateDao,
+            smsSender = fakeSmsSender,
             ioDispatcher = testDispatcher
         )
     }
@@ -282,5 +303,45 @@ class SmsRepositoryTest {
         // Should return sample messages
         val conversations = repository.getConversations().first()
         assertTrue("Should return sample conversations when permission is false", conversations.isNotEmpty())
+    }
+
+    @Test
+    fun testFallbackToSampleData_WhenNotDefaultSmsApp() = runTest(testDispatcher) {
+        fakeSmsReader.setDefault(false)
+        assertFalse(repository.hasSmsPermission())
+
+        val conversations = repository.getConversations().first()
+        assertTrue("Should fall back to sample data when not default SMS app", conversations.isNotEmpty())
+    }
+
+    @Test
+    fun testDeliveryStatusPropagatedToThreadMessages() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setMessages(
+            listOf(
+                RawSms(1, 500, "+15551234567", now - 2000, "Sending...", true, true, SmsDeliveryStatus.SENDING),
+                RawSms(2, 500, "+15551234567", now - 1000, "Failed msg", true, true, SmsDeliveryStatus.FAILED),
+                RawSms(3, 500, "+15551234567", now, "Delivered", true, true, SmsDeliveryStatus.SENT)
+            )
+        )
+
+        val msgs = repository.getMessagesForThread(500L).first()
+        assertEquals(3, msgs.size)
+        assertEquals(SmsDeliveryStatus.SENDING, msgs[0].deliveryStatus)
+        assertEquals(SmsDeliveryStatus.FAILED, msgs[1].deliveryStatus)
+        assertEquals(SmsDeliveryStatus.SENT, msgs[2].deliveryStatus)
+    }
+
+    @Test
+    fun testSendAndRetrySms_DelegatesToSmsSender() = runTest(testDispatcher) {
+        val sendResult = repository.sendSms("+15551234567", "Hello there")
+        assertTrue(sendResult is SmsSendResult.Queued)
+        assertEquals(1, fakeSmsSender.calls.size)
+        assertEquals(null, fakeSmsSender.calls[0].existingMessageId)
+
+        val retryResult = repository.retrySms(99L, "+15551234567", "Failed msg")
+        assertTrue(retryResult is SmsSendResult.Queued)
+        assertEquals(2, fakeSmsSender.calls.size)
+        assertEquals(99L, fakeSmsSender.calls[1].existingMessageId)
     }
 }

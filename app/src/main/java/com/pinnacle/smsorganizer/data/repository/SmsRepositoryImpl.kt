@@ -9,6 +9,8 @@ import com.pinnacle.smsorganizer.data.model.SmsConversation
 import com.pinnacle.smsorganizer.data.model.SmsMessage
 import com.pinnacle.smsorganizer.data.provider.ContactReader
 import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
+import com.pinnacle.smsorganizer.data.provider.SmsSendResult
+import com.pinnacle.smsorganizer.data.provider.SmsSender
 import com.pinnacle.smsorganizer.domain.classifier.OtpExtractor
 import com.pinnacle.smsorganizer.domain.classifier.SmsClassifier
 import com.pinnacle.smsorganizer.domain.classifier.TransactionExtractor
@@ -26,6 +28,7 @@ class SmsRepositoryImpl(
     private val contactReader: ContactReader,
     private val categoryOverrideDao: CategoryOverrideDao,
     private val threadStateDao: ThreadStateDao,
+    private val smsSender: SmsSender = SmsSender(null),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : SmsRepository {
 
@@ -220,6 +223,26 @@ class SmsRepositoryImpl(
         }
     }
 
+    override suspend fun sendSms(address: String, body: String): SmsSendResult {
+        return withContext(ioDispatcher) {
+            val result = smsSender.sendSms(address, body)
+            if (result is SmsSendResult.Queued) {
+                refresh()
+            }
+            result
+        }
+    }
+
+    override suspend fun retrySms(messageId: Long, address: String, body: String): SmsSendResult {
+        return withContext(ioDispatcher) {
+            val result = smsSender.sendSms(address, body, existingMessageId = messageId)
+            if (result is SmsSendResult.Queued) {
+                refresh()
+            }
+            result
+        }
+    }
+
     private fun fetchRealMessages(overrideMap: Map<String, SmsCategory>): List<SmsMessage> {
         val rawList = smsProviderReader.queryAllMessages()
         return rawList.map { raw ->
@@ -248,6 +271,7 @@ class SmsRepositoryImpl(
                 date = raw.date,
                 isRead = raw.isRead,
                 isFromMe = raw.isFromMe,
+                deliveryStatus = raw.deliveryStatus,
                 category = category,
                 otpInfo = otpInfo,
                 transactionInfo = txInfo
@@ -286,6 +310,7 @@ class SmsRepositoryImpl(
                 date = raw.date,
                 isRead = raw.isRead,
                 isFromMe = raw.isFromMe,
+                deliveryStatus = raw.deliveryStatus,
                 category = category,
                 otpInfo = otpInfo,
                 transactionInfo = txInfo

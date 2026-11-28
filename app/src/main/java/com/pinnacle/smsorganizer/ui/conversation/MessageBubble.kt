@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.Icon
@@ -35,6 +38,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pinnacle.smsorganizer.data.model.SmsDeliveryStatus
 import com.pinnacle.smsorganizer.data.model.SmsMessage
 import com.pinnacle.smsorganizer.data.model.TransactionType
 import com.pinnacle.smsorganizer.ui.theme.CategoryOtps
@@ -48,6 +52,7 @@ import java.util.Locale
 @Composable
 fun MessageBubble(
     message: SmsMessage,
+    onRetry: ((SmsMessage) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -195,14 +200,60 @@ fun MessageBubble(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Timestamp
-                Text(
-                    text = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(message.date)),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.sp,
-                    color = textColor.copy(alpha = 0.7f),
+                // Timestamp & delivery status
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.End)
+                ) {
+                    if (isOutbound && message.deliveryStatus == SmsDeliveryStatus.SENDING) {
+                        Text(
+                            text = "Sending… • ",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = textColor.copy(alpha = 0.8f)
+                        )
+                    }
+                    Text(
+                        text = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(message.date)),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        color = textColor.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+
+        if (isOutbound && message.deliveryStatus == SmsDeliveryStatus.FAILED) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = onRetry != null) { onRetry?.invoke(message) }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = "Failed to send",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(14.dp)
                 )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (onRetry != null) "Failed to send • Tap to retry" else "Failed to send",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Medium
+                )
+                if (onRetry != null) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Retry",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
     }

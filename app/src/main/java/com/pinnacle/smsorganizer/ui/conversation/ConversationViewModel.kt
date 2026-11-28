@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.pinnacle.smsorganizer.data.model.SmsCategory
 import com.pinnacle.smsorganizer.data.model.SmsMessage
+import com.pinnacle.smsorganizer.data.provider.SmsSendResult
 import com.pinnacle.smsorganizer.data.repository.SmsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -90,6 +91,15 @@ class ConversationViewModel(
         viewModelScope.launch {
             repository.overrideCategory(address, category)
             _showCategoryDialog.value = false
+        }
+    }
+
+    fun retryMessage(message: SmsMessage, onError: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val result = repository.retrySms(message.id, message.address, message.body)
+            if (result is SmsSendResult.Error) {
+                onError(result.reason)
+            }
         }
     }
 

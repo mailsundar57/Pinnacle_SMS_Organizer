@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
+import com.pinnacle.smsorganizer.data.model.SmsDeliveryStatus
 
 data class RawSms(
     val id: Long,
@@ -14,7 +15,8 @@ data class RawSms(
     val date: Long,
     val body: String,
     val isRead: Boolean,
-    val isFromMe: Boolean
+    val isFromMe: Boolean,
+    val deliveryStatus: SmsDeliveryStatus = if (isFromMe) SmsDeliveryStatus.SENT else SmsDeliveryStatus.NONE
 )
 
 open class SmsProviderReader(private val context: Context?) {
@@ -78,7 +80,8 @@ open class SmsProviderReader(private val context: Context?) {
                     val body = if (bodyIdx != -1) it.getString(bodyIdx) ?: "" else ""
                     val read = if (readIdx != -1) it.getInt(readIdx) == 1 else true
                     val type = if (typeIdx != -1) it.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
-                    val isFromMe = (type == Telephony.Sms.MESSAGE_TYPE_SENT || type == Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+                    val isFromMe = isOutboundType(type)
+                    val deliveryStatus = mapDeliveryStatus(type)
 
                     messages.add(
                         RawSms(
@@ -88,7 +91,8 @@ open class SmsProviderReader(private val context: Context?) {
                             date = date,
                             body = body,
                             isRead = read,
-                            isFromMe = isFromMe
+                            isFromMe = isFromMe,
+                            deliveryStatus = deliveryStatus
                         )
                     )
                 }
@@ -147,7 +151,8 @@ open class SmsProviderReader(private val context: Context?) {
                     val body = if (bodyIdx != -1) it.getString(bodyIdx) ?: "" else ""
                     val read = if (readIdx != -1) it.getInt(readIdx) == 1 else true
                     val type = if (typeIdx != -1) it.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
-                    val isFromMe = (type == Telephony.Sms.MESSAGE_TYPE_SENT || type == Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+                    val isFromMe = isOutboundType(type)
+                    val deliveryStatus = mapDeliveryStatus(type)
 
                     messages.add(
                         RawSms(
@@ -157,7 +162,8 @@ open class SmsProviderReader(private val context: Context?) {
                             date = date,
                             body = body,
                             isRead = read,
-                            isFromMe = isFromMe
+                            isFromMe = isFromMe,
+                            deliveryStatus = deliveryStatus
                         )
                     )
                 }
@@ -194,6 +200,22 @@ open class SmsProviderReader(private val context: Context?) {
             rows > 0
         } catch (e: Exception) {
             false
+        }
+    }
+
+    companion object {
+        fun isOutboundType(type: Int): Boolean =
+            type == Telephony.Sms.MESSAGE_TYPE_SENT ||
+                type == Telephony.Sms.MESSAGE_TYPE_OUTBOX ||
+                type == Telephony.Sms.MESSAGE_TYPE_QUEUED ||
+                type == Telephony.Sms.MESSAGE_TYPE_FAILED
+
+        fun mapDeliveryStatus(type: Int): SmsDeliveryStatus = when (type) {
+            Telephony.Sms.MESSAGE_TYPE_SENT -> SmsDeliveryStatus.SENT
+            Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+            Telephony.Sms.MESSAGE_TYPE_QUEUED -> SmsDeliveryStatus.SENDING
+            Telephony.Sms.MESSAGE_TYPE_FAILED -> SmsDeliveryStatus.FAILED
+            else -> SmsDeliveryStatus.NONE
         }
     }
 }
