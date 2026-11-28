@@ -10,8 +10,18 @@ data class SmsConversation(
     val isRead: Boolean = true,
     val category: SmsCategory = SmsCategory.OTHER,
     val isPinned: Boolean = false,
-    val hasUserCategoryOverride: Boolean = false
+    val hasUserCategoryOverride: Boolean = false,
+    val allBodiesLowercase: List<String> = emptyList()
 ) {
     val displayTitle: String
         get() = senderName?.takeIf { it.isNotBlank() } ?: address
+
+    fun matchesSearchQuery(query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return true
+        return address.lowercase().contains(q) ||
+            (senderName?.lowercase()?.contains(q) == true) ||
+            latestMessage.body.lowercase().contains(q) ||
+            allBodiesLowercase.any { it.contains(q) }
+    }
 }

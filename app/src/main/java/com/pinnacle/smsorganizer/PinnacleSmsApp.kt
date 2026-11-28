@@ -1,6 +1,10 @@
 package com.pinnacle.smsorganizer
 
 import android.app.Application
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Telephony
 import com.pinnacle.smsorganizer.data.local.AppPreferences
 import com.pinnacle.smsorganizer.data.local.SmsDatabase
 import com.pinnacle.smsorganizer.data.provider.ContactReader
@@ -8,8 +12,14 @@ import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsSender
 import com.pinnacle.smsorganizer.data.repository.SmsRepository
 import com.pinnacle.smsorganizer.data.repository.SmsRepositoryImpl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class PinnacleSmsApp : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var database: SmsDatabase
         private set
@@ -35,5 +45,23 @@ class PinnacleSmsApp : Application() {
             threadStateDao = database.threadStateDao(),
             smsSender = smsSender
         )
+
+        registerSmsContentObserver()
+    }
+
+    private fun registerSmsContentObserver() {
+        try {
+            contentResolver.registerContentObserver(
+                Telephony.Sms.CONTENT_URI,
+                true,
+                object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) {
+                        appScope.launch { repository.refresh() }
+                    }
+                }
+            )
+        } catch (_: SecurityException) {
+            // Safe to ignore if SMS provider access is restricted.
+        }
     }
 }

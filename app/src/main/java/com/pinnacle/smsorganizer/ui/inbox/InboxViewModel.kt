@@ -78,17 +78,10 @@ class InboxViewModel(
                 .sumOf { it.unreadCount }
         }
 
-        // Filter conversations for the current tab & search
+        // Filter conversations for the current tab & full-thread search
         val filtered = allConversations.filter { conv ->
             val matchesCategory = (selectedCat == null || conv.category == selectedCat)
-            val matchesSearch = if (query.isNotBlank()) {
-                val q = query.trim().lowercase()
-                conv.address.lowercase().contains(q) ||
-                        (conv.senderName?.lowercase()?.contains(q) == true) ||
-                        conv.latestMessage.body.lowercase().contains(q)
-            } else {
-                true
-            }
+            val matchesSearch = conv.matchesSearchQuery(query)
             matchesCategory && matchesSearch
         }
 

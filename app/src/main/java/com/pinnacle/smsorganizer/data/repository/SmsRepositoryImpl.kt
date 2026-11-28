@@ -35,6 +35,17 @@ class SmsRepositoryImpl(
     private val demoModeFlow = MutableStateFlow(false)
     private val refreshTrigger = MutableStateFlow(0L)
 
+    private data class CacheKey(
+        val refreshVersion: Long,
+        val isDemo: Boolean,
+        val hasPerm: Boolean,
+        val isDefault: Boolean
+    )
+
+    private val cacheLock = Any()
+    private var cachedKey: CacheKey? = null
+    private var cachedMessages: List<SmsMessage> = emptyList()
+
     override fun hasSmsPermission(): Boolean {
         return smsProviderReader.hasReadSmsPermission() && smsProviderReader.isDefaultSmsApp()
     }
@@ -50,7 +61,31 @@ class SmsRepositoryImpl(
     }
 
     override suspend fun refresh() {
-        refreshTrigger.value = System.currentTimeMillis()
+        synchronized(cacheLock) {
+            cachedKey = null
+        }
+        refreshTrigger.value = refreshTrigger.value + 1L
+    }
+
+    private fun getCachedOrLoadMessages(refreshVersion: Long, isDemo: Boolean): List<SmsMessage> {
+        val hasPerm = smsProviderReader.hasReadSmsPermission()
+        val isDefault = smsProviderReader.isDefaultSmsApp()
+        val key = CacheKey(refreshVersion, isDemo, hasPerm, isDefault)
+        synchronized(cacheLock) {
+            if (cachedKey == key) {
+                return cachedMessages
+            }
+        }
+        val loaded = if (isDemo || !hasPerm || !isDefault) {
+            SampleDataProvider.getSampleMessages()
+        } else {
+            fetchRealMessages()
+        }
+        synchronized(cacheLock) {
+            cachedKey = key
+            cachedMessages = loaded
+        }
+        return loaded
     }
 
     override fun observeCategoryOverrides(): Flow<Map<String, SmsCategory>> {
@@ -68,18 +103,14 @@ class SmsRepositoryImpl(
             threadStateDao.observeAllThreadStates(),
             demoModeFlow,
             refreshTrigger
-        ) { overrides, threadStates, isDemo, _ ->
+        ) { overrides, threadStates, isDemo, refreshVersion ->
             val overrideMap = overrides.associate {
                 it.senderAddress.trim().uppercase() to SmsCategory.fromString(it.category)
             }
             val threadStateMap = threadStates.associateBy { it.threadId }
 
-            // Decide whether to use real SMS or sample data
-            val rawMessages = if (isDemo || !hasSmsPermission() || !isDefaultSmsApp()) {
-                SampleDataProvider.getSampleMessages()
-            } else {
-                fetchRealMessages(overrideMap)
-            }
+            // Reuse cached classified messages so override/pin/read changes don't re-query SQLite
+            val rawMessages = getCachedOrLoadMessages(refreshVersion, isDemo)
 
             // Group into conversations
             val groupedByThread = rawMessages.groupBy { it.threadId }
@@ -106,7 +137,8 @@ class SmsRepositoryImpl(
                     isRead = isRead,
                     category = finalCategory,
                     isPinned = isPinned,
-                    hasUserCategoryOverride = overrideCategory != null
+                    hasUserCategoryOverride = overrideCategory != null,
+                    allBodiesLowercase = sortedMessages.map { it.body.lowercase() }
                 )
             }
 
@@ -117,14 +149,9 @@ class SmsRepositoryImpl(
                 conversations
             }
 
-            // Apply search query filter
+            // Apply full-thread search query filter
             val filteredBySearch = if (!searchQuery.isNullOrBlank()) {
-                val q = searchQuery.trim().lowercase()
-                filteredByCategory.filter { conv ->
-                    conv.address.lowercase().contains(q) ||
-                            (conv.senderName?.lowercase()?.contains(q) == true) ||
-                            conv.latestMessage.body.lowercase().contains(q)
-                }
+                filteredByCategory.filter { conv -> conv.matchesSearchQuery(searchQuery) }
             } else {
                 filteredByCategory
             }
@@ -264,7 +291,7 @@ class SmsRepositoryImpl(
         }
     }
 
-    private fun fetchRealMessages(overrideMap: Map<String, SmsCategory>): List<SmsMessage> {
+    private fun fetchRealMessages(): List<SmsMessage> {
         val rawList = smsProviderReader.queryAllMessages()
         return rawList.map { raw ->
             val senderName = if (SmsClassifier.isPhoneNumber(raw.address)) {
@@ -273,12 +300,11 @@ class SmsRepositoryImpl(
                 null
             }
 
-            val override = overrideMap[raw.address.trim().uppercase()]
             val category = SmsClassifier.classify(
                 body = raw.body,
                 address = raw.address,
                 timestamp = raw.date,
-                userOverrideCategory = override
+                userOverrideCategory = null
             )
             val otpInfo = OtpExtractor.extractOtp(raw.body, raw.address, raw.date)
             val txInfo = TransactionExtractor.extractTransaction(raw.body)

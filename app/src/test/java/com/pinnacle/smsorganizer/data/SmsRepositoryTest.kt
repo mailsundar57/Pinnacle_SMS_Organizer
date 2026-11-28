@@ -91,9 +91,15 @@ class FakeSmsProviderReader(
     private val rawMessages: MutableList<RawSms> = mutableListOf()
 ) : SmsProviderReader(null) {
 
+    var queryAllCount: Int = 0
+        private set
+
     override fun hasReadSmsPermission(): Boolean = hasPerm
     override fun isDefaultSmsApp(): Boolean = isDefault
-    override fun queryAllMessages(): List<RawSms> = if (hasPerm) rawMessages else emptyList()
+    override fun queryAllMessages(): List<RawSms> {
+        queryAllCount += 1
+        return if (hasPerm) rawMessages else emptyList()
+    }
     override fun queryMessagesForThread(threadId: Long): List<RawSms> =
         if (hasPerm) rawMessages.filter { it.threadId == threadId } else emptyList()
 
@@ -373,5 +379,68 @@ class SmsRepositoryTest {
         assertTrue(repository.deleteConversation(700L))
         assertTrue(repository.getMessagesForThread(700L).first().isEmpty())
         assertEquals(null, threadStateDao.getThreadState(700L))
+    }
+
+    @Test
+    fun testCaching_AvoidsRedundantProviderQueriesOnOverrideAndPin() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setMessages(
+            listOf(RawSms(1, 800, "HDFCBK", now, "Rs. 500 debited from A/C XX1234", true, false))
+        )
+
+        repository.getConversations().first()
+        assertEquals(1, fakeSmsReader.queryAllCount)
+
+        // Category override & pin should reuse cached classified messages without re-querying SQLite
+        repository.overrideCategory("HDFCBK", SmsCategory.PERSONAL)
+        repository.togglePinConversation(800L, true)
+        val updated = repository.getConversations().first()
+        assertEquals(1, fakeSmsReader.queryAllCount)
+        assertEquals(SmsCategory.PERSONAL, updated.first().category)
+        assertTrue(updated.first().isPinned)
+
+        // Explicit refresh invalidates cache and re-queries
+        repository.refresh()
+        repository.getConversations().first()
+        assertEquals(2, fakeSmsReader.queryAllCount)
+    }
+
+    @Test
+    fun testFullThreadSearch_MatchesOlderMessageInThread() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setMessages(
+            listOf(
+                RawSms(1, 900, "+15550009999", now - 5000, "Here is the invoice #INV-9988 for your laptop", true, false),
+                RawSms(2, 900, "+15550009999", now, "Thanks!", true, true)
+            )
+        )
+
+        val results = repository.getConversations(searchQuery = "INV-9988").first()
+        assertEquals(1, results.size)
+        assertEquals(900L, results[0].threadId)
+    }
+
+    @Test
+    fun testLargeInbox_2000MessagesGroupedAndSearchable() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        val messages = (1..2000).map { i ->
+            val threadId = (i % 200).toLong() + 1L
+            RawSms(
+                id = i.toLong(),
+                threadId = threadId,
+                address = "+1555000${threadId.toString().padStart(4, '0')}",
+                date = now - (2000 - i) * 1000L,
+                body = if (i == 42) "Unique needle token XYZ-777" else "Regular message #$i",
+                isRead = i % 3 != 0,
+                isFromMe = i % 2 == 0
+            )
+        }
+        fakeSmsReader.setMessages(messages)
+
+        val all = repository.getConversations().first()
+        assertEquals(200, all.size)
+
+        val search = repository.getConversations(searchQuery = "XYZ-777").first()
+        assertEquals(1, search.size)
     }
 }
