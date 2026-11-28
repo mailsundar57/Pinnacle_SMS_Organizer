@@ -67,6 +67,10 @@
             android:name=".data.receiver.SmsSendResultReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".data.receiver.SmsNotificationActionReceiver"
+            android:exported="false" />
+
         <!-- Android SMS-role eligibility requires this route; MMS is not supported by the app. -->
         <receiver
             android:name=".data.receiver.RequiredSmsRoleWapPushReceiver"

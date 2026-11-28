@@ -150,6 +150,13 @@ class InboxViewModel(
         }
     }
 
+    fun deleteConversation(threadId: Long, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val deleted = repository.deleteConversation(threadId)
+            onResult(deleted)
+        }
+    }
+
     fun openCategoryOverride(senderAddress: String, currentCategory: SmsCategory) {
         _senderForOverride.value = senderAddress to currentCategory
     }

@@ -5,17 +5,23 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PersistableBundle
 import android.provider.Telephony
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.pinnacle.smsorganizer.MainActivity
 import com.pinnacle.smsorganizer.PinnacleSmsApp
+import com.pinnacle.smsorganizer.R
 import com.pinnacle.smsorganizer.data.provider.MultipartSendTracker
+import com.pinnacle.smsorganizer.domain.classifier.OtpExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,7 +57,7 @@ class SmsReceiver : BroadcastReceiver() {
                     put(Telephony.Sms.THREAD_ID, threadId)
                 }
                 appContext.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
-                showNotification(appContext, address, body, receivedAt)
+                showNotification(appContext, threadId, address, body, receivedAt)
             } catch (_: SecurityException) {
                 // This can happen if the user revoked SMS access while the app was backgrounded.
             } catch (_: IllegalArgumentException) {
@@ -66,7 +72,13 @@ class SmsReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun showNotification(context: Context, address: String, body: String, id: Long) {
+    private fun showNotification(
+        context: Context,
+        threadId: Long,
+        address: String,
+        body: String,
+        id: Long
+    ) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -75,21 +87,75 @@ class SmsReceiver : BroadcastReceiver() {
                 )
             )
         }
+        val notificationId = (threadId.hashCode() * 31 + id.toInt()) and 0x7FFFFFFF
+        val openConversationIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_THREAD_ID, threadId)
+            putExtra(MainActivity.EXTRA_ADDRESS, address)
+        }
         val openApp = PendingIntent.getActivity(
-            context, id.toInt(), Intent(context, MainActivity::class.java),
+            context,
+            notificationId,
+            openConversationIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(com.pinnacle.smsorganizer.R.drawable.ic_launcher_foreground)
+
+        val markReadIntent = Intent(context, SmsNotificationActionReceiver::class.java).apply {
+            action = SmsNotificationActionReceiver.ACTION_MARK_READ
+            putExtra(SmsNotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+            putExtra(SmsNotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val markReadPendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId + 1,
+            markReadIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val hideOnLockScreen = (context.applicationContext as? PinnacleSmsApp)
+            ?.preferences?.settings?.value?.hideNotificationContentOnLockScreen ?: true
+
+        val publicVersion = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_sms)
+            .setContentTitle("New SMS message")
+            .setContentText("Unlock to read")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_sms)
             .setContentTitle(address.ifBlank { "New message" })
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(openApp)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
+            .addAction(0, "Mark as Read", markReadPendingIntent)
+
+        if (hideOnLockScreen) {
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
+        }
+
+        val otpInfo = OtpExtractor.extractOtp(body, address, id)
+        if (otpInfo != null) {
+            val copyOtpIntent = Intent(context, SmsNotificationActionReceiver::class.java).apply {
+                action = SmsNotificationActionReceiver.ACTION_COPY_OTP
+                putExtra(SmsNotificationActionReceiver.EXTRA_OTP_CODE, otpInfo.code)
+                putExtra(SmsNotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val copyOtpPendingIntent = PendingIntent.getBroadcast(
+                context,
+                notificationId + 2,
+                copyOtpIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Copy OTP", copyOtpPendingIntent)
+        }
+
         try {
-            NotificationManagerCompat.from(context).notify(id.toInt(), notification)
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         } catch (_: SecurityException) {
             // Android 13+ can deny notifications independently of SMS access.
         }
@@ -97,6 +163,56 @@ class SmsReceiver : BroadcastReceiver() {
 
     private companion object {
         const val CHANNEL_ID = "incoming_sms"
+    }
+}
+
+class SmsNotificationActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+        when (intent.action) {
+            ACTION_MARK_READ -> {
+                val threadId = intent.getLongExtra(EXTRA_THREAD_ID, -1L)
+                if (threadId > 0L) {
+                    val pendingResult = goAsync()
+                    val appContext = context.applicationContext
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            (appContext as? PinnacleSmsApp)?.repository?.markConversationRead(threadId, true)
+                        } finally {
+                            pendingResult.finish()
+                        }
+                    }
+                }
+                if (notificationId != -1) {
+                    NotificationManagerCompat.from(context).cancel(notificationId)
+                }
+            }
+            ACTION_COPY_OTP -> {
+                val otpCode = intent.getStringExtra(EXTRA_OTP_CODE)
+                if (!otpCode.isNullOrBlank()) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = ClipData.newPlainText("OTP", otpCode)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        clip.description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                    }
+                    clipboard.setPrimaryClip(clip)
+                    Toast.makeText(context, "OTP copied to clipboard", Toast.LENGTH_SHORT).show()
+                }
+                if (notificationId != -1) {
+                    NotificationManagerCompat.from(context).cancel(notificationId)
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_MARK_READ = "com.pinnacle.smsorganizer.ACTION_MARK_READ"
+        const val ACTION_COPY_OTP = "com.pinnacle.smsorganizer.ACTION_COPY_OTP"
+        const val EXTRA_THREAD_ID = "extra_thread_id"
+        const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+        const val EXTRA_OTP_CODE = "extra_otp_code"
     }
 }
 

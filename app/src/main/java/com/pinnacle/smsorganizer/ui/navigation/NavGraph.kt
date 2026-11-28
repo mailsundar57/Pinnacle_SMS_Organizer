@@ -32,6 +32,7 @@ import com.pinnacle.smsorganizer.ui.conversation.ConversationViewModel
 import com.pinnacle.smsorganizer.ui.compose.ComposeSmsActivity
 import com.pinnacle.smsorganizer.ui.inbox.InboxScreen
 import com.pinnacle.smsorganizer.ui.inbox.InboxViewModel
+import com.pinnacle.smsorganizer.ui.settings.SettingsScreen
 import kotlinx.coroutines.launch
 
 @Composable
@@ -121,7 +122,20 @@ fun SmsOrganizerNavGraph(
                 },
                 onNavigateToConversation = { threadId, address ->
                     navController.navigate(Screen.Conversation.createRoute(threadId, address))
+                },
+                onComposeNew = {
+                    context.startActivity(Intent(context, ComposeSmsActivity::class.java))
+                },
+                onOpenSettings = {
+                    navController.navigate(Screen.Settings.route)
                 }
+            )
+        }
+
+        composable(Screen.Settings.route) {
+            SettingsScreen(
+                preferences = app.preferences,
+                onNavigateBack = { navController.popBackStack() }
             )
         }
 
@@ -142,12 +156,7 @@ fun SmsOrganizerNavGraph(
 
             ConversationScreen(
                 viewModel = conversationViewModel,
-                onNavigateBack = { navController.popBackStack() },
-                onCompose = { address ->
-                    context.startActivity(Intent(context, ComposeSmsActivity::class.java).apply {
-                        data = Uri.fromParts("smsto", address, null)
-                    })
-                }
+                onNavigateBack = { navController.popBackStack() }
             )
         }
     }

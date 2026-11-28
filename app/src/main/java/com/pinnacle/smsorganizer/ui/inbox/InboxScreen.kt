@@ -1,5 +1,6 @@
 package com.pinnacle.smsorganizer.ui.inbox
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -32,6 +34,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,14 +74,27 @@ fun InboxScreen(
     viewModel: InboxViewModel,
     onRequestSmsPermission: () -> Unit,
     onNavigateToConversation: (threadId: Long, address: String) -> Unit,
+    onComposeNew: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var threadPendingDelete by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
     Scaffold(
+        floatingActionButton = {
+            if (state.hasSmsPermission || state.isDemoMode) {
+                FloatingActionButton(onClick = onComposeNew) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "New message"
+                    )
+                }
+            }
+        },
         topBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 TopAppBar(
@@ -161,6 +177,13 @@ fun InboxScreen(
                                         onClick = {
                                             showMenu = false
                                             viewModel.toggleDemoMode()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Settings") },
+                                        onClick = {
+                                            showMenu = false
+                                            onOpenSettings()
                                         }
                                     )
                                     DropdownMenuItem(
@@ -290,7 +313,10 @@ fun InboxScreen(
                                 },
                                 onChangeCategory = {
                                     viewModel.openCategoryOverride(conversation.address, conversation.category)
-                                }
+                                },
+                                onDelete = if (state.isDefaultSmsApp && !state.isDemoMode) {
+                                    { threadPendingDelete = conversation.threadId to conversation.displayTitle }
+                                } else null
                             )
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
@@ -330,6 +356,31 @@ fun InboxScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showDiagnostics = false }) { Text("Close") }
+            }
+        )
+    }
+
+    threadPendingDelete?.let { (threadId, title) ->
+        AlertDialog(
+            onDismissRequest = { threadPendingDelete = null },
+            title = { Text("Delete conversation?") },
+            text = { Text("All messages with $title will be permanently deleted from your device.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    threadPendingDelete = null
+                    viewModel.deleteConversation(threadId) { deleted ->
+                        Toast.makeText(
+                            context,
+                            if (deleted) "Conversation deleted" else "Could not delete conversation",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { threadPendingDelete = null }) { Text("Cancel") }
             }
         )
     }

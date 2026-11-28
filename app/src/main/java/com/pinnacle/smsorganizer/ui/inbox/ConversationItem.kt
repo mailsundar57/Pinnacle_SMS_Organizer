@@ -51,6 +51,7 @@ fun ConversationItem(
     onToggleRead: () -> Unit,
     onTogglePin: () -> Unit,
     onChangeCategory: () -> Unit,
+    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -195,6 +196,20 @@ fun ConversationItem(
                         onChangeCategory()
                     }
                 )
+                if (onDelete != null) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Delete Conversation",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onDelete()
+                        }
+                    )
+                }
             }
         }
     }

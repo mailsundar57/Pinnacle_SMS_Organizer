@@ -107,6 +107,16 @@ class FakeSmsProviderReader(
         return false
     }
 
+    override fun deleteMessage(messageId: Long): Boolean {
+        if (!isDefault) return false
+        return rawMessages.removeAll { it.id == messageId }
+    }
+
+    override fun deleteThread(threadId: Long): Boolean {
+        if (!isDefault) return false
+        return rawMessages.removeAll { it.threadId == threadId }
+    }
+
     fun setMessages(messages: List<RawSms>) {
         rawMessages.clear()
         rawMessages.addAll(messages)
@@ -343,5 +353,25 @@ class SmsRepositoryTest {
         assertTrue(retryResult is SmsSendResult.Queued)
         assertEquals(2, fakeSmsSender.calls.size)
         assertEquals(99L, fakeSmsSender.calls[1].existingMessageId)
+    }
+
+    @Test
+    fun testDeleteMessageAndConversation_CleansUpThreadState() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setMessages(
+            listOf(
+                RawSms(1, 700, "+15550001111", now - 1000, "First", true, false),
+                RawSms(2, 700, "+15550001111", now, "Second", true, false)
+            )
+        )
+        repository.togglePinConversation(700L, true)
+        assertNotNull(threadStateDao.getThreadState(700L))
+
+        assertTrue(repository.deleteMessage(1L))
+        assertEquals(1, repository.getMessagesForThread(700L).first().size)
+
+        assertTrue(repository.deleteConversation(700L))
+        assertTrue(repository.getMessagesForThread(700L).first().isEmpty())
+        assertEquals(null, threadStateDao.getThreadState(700L))
     }
 }

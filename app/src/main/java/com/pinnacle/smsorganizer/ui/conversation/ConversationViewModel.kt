@@ -103,6 +103,35 @@ class ConversationViewModel(
         }
     }
 
+    fun sendMessage(
+        body: String,
+        onQueued: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            when (val result = repository.sendSms(address, trimmed)) {
+                is SmsSendResult.Queued -> onQueued()
+                is SmsSendResult.Error -> onError(result.reason)
+            }
+        }
+    }
+
+    fun deleteMessage(messageId: Long, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val deleted = repository.deleteMessage(messageId)
+            onResult(deleted)
+        }
+    }
+
+    fun deleteConversation(onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val deleted = repository.deleteConversation(threadId)
+            onResult(deleted)
+        }
+    }
+
     class Factory(
         private val threadId: Long,
         private val address: String,

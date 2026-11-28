@@ -31,6 +31,10 @@ interface SmsRepository {
 
     suspend fun retrySms(messageId: Long, address: String, body: String): SmsSendResult
 
+    suspend fun deleteMessage(messageId: Long): Boolean
+
+    suspend fun deleteConversation(threadId: Long): Boolean
+
     fun hasSmsPermission(): Boolean
 
     fun isDefaultSmsApp(): Boolean

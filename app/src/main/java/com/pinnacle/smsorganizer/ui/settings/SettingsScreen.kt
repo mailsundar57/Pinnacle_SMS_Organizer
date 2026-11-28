@@ -1,0 +1,218 @@
+package com.pinnacle.smsorganizer.ui.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.pinnacle.smsorganizer.data.local.AppPreferences
+import com.pinnacle.smsorganizer.data.local.ThemeMode
+import com.pinnacle.smsorganizer.diagnostics.SmsHandlerDiagnostics
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    preferences: AppPreferences,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val settings by preferences.settings.collectAsState()
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                },
+                title = { Text("Settings", fontWeight = FontWeight.Bold) }
+            )
+        },
+        modifier = modifier
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+        ) {
+            SectionHeader("Appearance")
+            ListItem(
+                headlineContent = { Text("Theme") },
+                supportingContent = {
+                    Text(
+                        when (settings.themeMode) {
+                            ThemeMode.SYSTEM -> "Follow system"
+                            ThemeMode.LIGHT -> "Light"
+                            ThemeMode.DARK -> "Dark"
+                        }
+                    )
+                },
+                leadingContent = {
+                    Icon(Icons.Default.Palette, contentDescription = null)
+                },
+                modifier = Modifier.clickable { showThemeDialog = true }
+            )
+
+            HorizontalDivider()
+
+            SectionHeader("Notifications & Privacy")
+            ListItem(
+                headlineContent = { Text("Hide content on lock screen") },
+                supportingContent = {
+                    Text("Conceal sender and OTP/message text in lock-screen notifications")
+                },
+                leadingContent = {
+                    Icon(Icons.Default.Lock, contentDescription = null)
+                },
+                trailingContent = {
+                    Switch(
+                        checked = settings.hideNotificationContentOnLockScreen,
+                        onCheckedChange = { preferences.setHideNotificationContentOnLockScreen(it) }
+                    )
+                }
+            )
+
+            HorizontalDivider()
+
+            SectionHeader("About & Diagnostics")
+            ListItem(
+                headlineContent = { Text("SMS handler diagnostics") },
+                supportingContent = { Text("Inspect default SMS role, permissions, and manifest checks") },
+                leadingContent = {
+                    Icon(Icons.Default.BugReport, contentDescription = null)
+                },
+                modifier = Modifier.clickable { showDiagnosticsDialog = true }
+            )
+            ListItem(
+                headlineContent = { Text("Privacy & Scope") },
+                supportingContent = {
+                    Text(
+                        "100% on-device classification with zero internet permission or analytics. " +
+                            "Supports SMS messaging only (MMS is not supported). Licensed under Apache-2.0."
+                    )
+                },
+                leadingContent = {
+                    Icon(Icons.Default.PrivacyTip, contentDescription = null)
+                }
+            )
+        }
+    }
+
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text("Choose theme") },
+            text = {
+                Column {
+                    ThemeMode.entries.forEach { mode ->
+                        val label = when (mode) {
+                            ThemeMode.SYSTEM -> "Follow system"
+                            ThemeMode.LIGHT -> "Light"
+                            ThemeMode.DARK -> "Dark"
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    preferences.setThemeMode(mode)
+                                    showThemeDialog = false
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            RadioButton(
+                                selected = settings.themeMode == mode,
+                                onClick = {
+                                    preferences.setThemeMode(mode)
+                                    showThemeDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showDiagnosticsDialog) {
+        val report = remember { SmsHandlerDiagnostics.inspect(context).toDisplayText() }
+        AlertDialog(
+            onDismissRequest = { showDiagnosticsDialog = false },
+            title = { Text("SMS handler diagnostics") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(report, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDiagnosticsDialog = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+    )
+}

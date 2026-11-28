@@ -203,6 +203,32 @@ open class SmsProviderReader(private val context: Context?) {
         }
     }
 
+    open fun deleteMessage(messageId: Long): Boolean {
+        val ctx = context ?: return false
+        if (!isDefaultSmsApp() || messageId <= 0L) return false
+        return try {
+            val uri = android.content.ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId)
+            ctx.contentResolver.delete(uri, null, null) > 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    open fun deleteThread(threadId: Long): Boolean {
+        val ctx = context ?: return false
+        if (!isDefaultSmsApp() || threadId <= 0L) return false
+        return try {
+            val rows = ctx.contentResolver.delete(
+                Telephony.Sms.CONTENT_URI,
+                "${Telephony.Sms.THREAD_ID} = ?",
+                arrayOf(threadId.toString())
+            )
+            rows > 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
         fun isOutboundType(type: Int): Boolean =
             type == Telephony.Sms.MESSAGE_TYPE_SENT ||

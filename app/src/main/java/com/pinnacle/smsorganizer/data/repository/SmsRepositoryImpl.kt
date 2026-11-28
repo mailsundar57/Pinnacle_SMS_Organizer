@@ -243,6 +243,27 @@ class SmsRepositoryImpl(
         }
     }
 
+    override suspend fun deleteMessage(messageId: Long): Boolean {
+        return withContext(ioDispatcher) {
+            val deleted = smsProviderReader.deleteMessage(messageId)
+            if (deleted) {
+                refresh()
+            }
+            deleted
+        }
+    }
+
+    override suspend fun deleteConversation(threadId: Long): Boolean {
+        return withContext(ioDispatcher) {
+            val deleted = smsProviderReader.deleteThread(threadId)
+            if (deleted) {
+                threadStateDao.removeThreadState(threadId)
+                refresh()
+            }
+            deleted
+        }
+    }
+
     private fun fetchRealMessages(overrideMap: Map<String, SmsCategory>): List<SmsMessage> {
         val rawList = smsProviderReader.queryAllMessages()
         return rawList.map { raw ->
