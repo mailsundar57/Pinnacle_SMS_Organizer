@@ -2,6 +2,7 @@ package com.pinnacle.smsorganizer.data.provider
 
 import android.Manifest
 import android.app.PendingIntent
+import android.app.role.RoleManager
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -127,7 +128,13 @@ open class SmsSender(private val context: Context?) {
         if (recipient.isEmpty() || body.isEmpty()) {
             return SmsSendResult.Error("Recipient and message body are required.")
         }
-        if (Telephony.Sms.getDefaultSmsPackage(ctx) != ctx.packageName) {
+        val roleManager = ctx.getSystemService(RoleManager::class.java)
+        val isDefault = if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_SMS)) {
+            roleManager.isRoleHeld(RoleManager.ROLE_SMS)
+        } else {
+            Telephony.Sms.getDefaultSmsPackage(ctx) == ctx.packageName
+        }
+        if (!isDefault) {
             return SmsSendResult.Error("Set Pinnacle as the default SMS app before sending.")
         }
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {

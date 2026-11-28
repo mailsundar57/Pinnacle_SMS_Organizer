@@ -132,7 +132,7 @@ class FakeSmsProviderReader(
         hasPerm = granted
     }
 
-    fun setDefault(defaultApp: Boolean) {
+    fun setDefaultSmsApp(defaultApp: Boolean) {
         isDefault = defaultApp
     }
 }
@@ -313,21 +313,36 @@ class SmsRepositoryTest {
     }
 
     @Test
+    fun testReadOnlyMode_ReadsMessagesWhenReadPermissionGrantedWithoutDefaultRole() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setPermission(true)
+        fakeSmsReader.setDefaultSmsApp(false)
+        fakeSmsReader.setMessages(
+            listOf(
+                RawSms(1, 701, "GOOGLE", now, "G-654321 is your Google verification code", isRead = false, isFromMe = false)
+            )
+        )
+
+        assertTrue("READ_SMS alone should enable read-only mode", repository.hasSmsPermission())
+        assertFalse("App should report non-default status", repository.isDefaultSmsApp())
+
+        val conversations = repository.getConversations().first()
+        assertEquals(1, conversations.size)
+        assertEquals(701L, conversations.first().threadId)
+
+        // Local read state should still work via Room even when not default SMS app
+        repository.markConversationRead(701L, isRead = true)
+        val updated = repository.getConversations().first().first()
+        assertTrue(updated.isRead)
+    }
+
+    @Test
     fun testFallbackToSampleData_WhenPermissionDenied() = runTest(testDispatcher) {
         fakeSmsReader.setPermission(false)
 
         // Should return sample messages
         val conversations = repository.getConversations().first()
         assertTrue("Should return sample conversations when permission is false", conversations.isNotEmpty())
-    }
-
-    @Test
-    fun testFallbackToSampleData_WhenNotDefaultSmsApp() = runTest(testDispatcher) {
-        fakeSmsReader.setDefault(false)
-        assertFalse(repository.hasSmsPermission())
-
-        val conversations = repository.getConversations().first()
-        assertTrue("Should fall back to sample data when not default SMS app", conversations.isNotEmpty())
     }
 
     @Test

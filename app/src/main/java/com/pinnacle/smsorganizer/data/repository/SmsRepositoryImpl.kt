@@ -38,8 +38,7 @@ class SmsRepositoryImpl(
     private data class CacheKey(
         val refreshVersion: Long,
         val isDemo: Boolean,
-        val hasPerm: Boolean,
-        val isDefault: Boolean
+        val hasPerm: Boolean
     )
 
     private val cacheLock = Any()
@@ -47,7 +46,7 @@ class SmsRepositoryImpl(
     private var cachedMessages: List<SmsMessage> = emptyList()
 
     override fun hasSmsPermission(): Boolean {
-        return smsProviderReader.hasReadSmsPermission() && smsProviderReader.isDefaultSmsApp()
+        return smsProviderReader.hasReadSmsPermission()
     }
 
     override fun isDefaultSmsApp(): Boolean {
@@ -64,19 +63,18 @@ class SmsRepositoryImpl(
         synchronized(cacheLock) {
             cachedKey = null
         }
-        refreshTrigger.value = refreshTrigger.value + 1L
+        refreshTrigger.value = System.nanoTime()
     }
 
     private fun getCachedOrLoadMessages(refreshVersion: Long, isDemo: Boolean): List<SmsMessage> {
         val hasPerm = smsProviderReader.hasReadSmsPermission()
-        val isDefault = smsProviderReader.isDefaultSmsApp()
-        val key = CacheKey(refreshVersion, isDemo, hasPerm, isDefault)
+        val key = CacheKey(refreshVersion, isDemo, hasPerm)
         synchronized(cacheLock) {
             if (cachedKey == key) {
                 return cachedMessages
             }
         }
-        val loaded = if (isDemo || !hasPerm || !isDefault) {
+        val loaded = if (isDemo || !hasPerm) {
             SampleDataProvider.getSampleMessages()
         } else {
             fetchRealMessages()
@@ -176,7 +174,7 @@ class SmsRepositoryImpl(
             }
             val threadState = threadStates.firstOrNull { it.threadId == threadId }
 
-            val messages = if (isDemo || !hasSmsPermission() || !isDefaultSmsApp()) {
+            val messages = if (isDemo || !hasSmsPermission()) {
                 SampleDataProvider.getSampleThreadConversation(threadId)
             } else {
                 fetchRealThreadMessages(threadId, overrideMap)

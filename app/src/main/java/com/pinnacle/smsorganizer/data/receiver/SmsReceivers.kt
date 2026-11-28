@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.role.RoleManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
@@ -28,7 +29,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Receiver for android.provider.Telephony.SMS_DELIVER.
- * Only called when Pinnacle SMS Organizer is the system's DEFAULT SMS app.
+ * Called exclusively by Android when Pinnacle SMS Organizer holds RoleManager.ROLE_SMS.
  */
 class SmsReceiver : BroadcastReceiver() {
 
@@ -59,7 +60,7 @@ class SmsReceiver : BroadcastReceiver() {
                 appContext.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
                 showNotification(appContext, threadId, address, body, receivedAt)
             } catch (_: SecurityException) {
-                // This can happen if the user revoked SMS access while the app was backgrounded.
+                // Can occur if the user revoked SMS access while the app was backgrounded.
             } catch (_: IllegalArgumentException) {
                 // Ignore malformed carrier broadcasts rather than crashing the receiver.
             } finally {
@@ -79,14 +80,14 @@ class SmsReceiver : BroadcastReceiver() {
         body: String,
         id: Long
     ) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID, "SMS messages", NotificationManager.IMPORTANCE_HIGH
-                )
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                "SMS messages",
+                NotificationManager.IMPORTANCE_HIGH
             )
-        }
+        )
         val notificationId = (threadId.hashCode() * 31 + id.toInt()) and 0x7FFFFFFF
         val openConversationIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -157,12 +158,37 @@ class SmsReceiver : BroadcastReceiver() {
         try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         } catch (_: SecurityException) {
-            // Android 13+ can deny notifications independently of SMS access.
+            // POST_NOTIFICATIONS can be denied independently of SMS permissions.
         }
     }
 
     private companion object {
         const val CHANNEL_ID = "incoming_sms"
+    }
+}
+
+/**
+ * Receiver for android.provider.Telephony.SMS_RECEIVED.
+ * Refreshes the inbox live in Read-Only mode when Pinnacle is NOT the default SMS app.
+ */
+class SmsObservedReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        val roleManager = context.getSystemService(RoleManager::class.java)
+        if (roleManager?.isRoleHeld(RoleManager.ROLE_SMS) == true) {
+            // SmsReceiver already handles SMS_DELIVER and refreshes when default.
+            return
+        }
+        val app = context.applicationContext as? PinnacleSmsApp ?: return
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                app.repository.refresh()
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }
 
@@ -278,4 +304,3 @@ class SmsSendResultReceiver : BroadcastReceiver() {
         const val EXTRA_PART_INDEX = "extra_part_index"
     }
 }
-
