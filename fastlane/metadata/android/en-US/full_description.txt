@@ -1,0 +1,14 @@
+Pinnacle SMS Organizer is a privacy-focused, offline-first default SMS app that automatically organizes your text messages into clear categories right on your device.
+
+Key Features:
+- Automatic Local Categories: Personal, Transactions, OTPs, Promotions, and Other — powered by deterministic on-device rules with zero cloud servers or AI APIs.
+- Dedicated OTP View: Quickly spot verification codes with freshness indicators and one-tap copy (marked sensitive on Android 13+ clipboard).
+- Financial Transaction Cards: Highlights debit/credit amounts, masked accounts, and balances inline inside conversations.
+- Full Default SMS Messaging: Send and receive single and multipart SMS, reply inline with a live GSM/Unicode segment counter, retry failed sends, quick-reply from incoming calls, and delete messages or threads.
+- Smart Notifications: Deep-link directly to conversations, mark as read or copy OTP from notifications, and hide message content on the lock screen.
+- User Control: Pin conversations, override any sender's category, search across full conversation history, and switch between System, Light, and Dark themes.
+- Strict Privacy: No INTERNET permission, no analytics, no ads, and Android app backup is disabled.
+
+Scope & Limitations:
+- Pinnacle SMS Organizer must be set as your device's default SMS app to read, receive, send, and manage system SMS messages.
+- Supports SMS messaging only; MMS (picture/group multimedia messages) is not supported in this release.

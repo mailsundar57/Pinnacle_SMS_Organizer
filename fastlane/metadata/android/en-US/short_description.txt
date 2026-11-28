@@ -1,0 +1,1 @@
+Offline-first SMS organizer for OTPs, transactions, personal, and promo texts.

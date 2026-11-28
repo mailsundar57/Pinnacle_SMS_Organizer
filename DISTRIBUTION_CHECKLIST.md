@@ -13,7 +13,11 @@ Updated: October 31, 2026
 - [x] Enable R8 and resource shrinking for release builds.
 - [x] Support optional release signing through Gradle properties or CI secrets.
 - [x] Document the Apache-2.0 license and add a privacy policy draft.
-- [x] Verify `testDebugUnitTest` and `assembleDebug` on the API 36 toolchain.
+- [x] Verify `testDebugUnitTest`, `assembleDebug`, `lintVitalRelease`, `assembleRelease` (R8 + resource shrinking), and `bundleRelease` (AAB) on the API 36 toolchain.
+- [x] Implement `HeadlessSmsSendService` (`RESPOND_VIA_MESSAGE`), shared `SmsSender` with multipart send tracking, `goAsync()` receiver hardening, and failed-message retry.
+- [x] Add daily-driver messaging UX: inline reply with GSM/Unicode segment counter, New Message FAB, message/conversation deletion, rich notifications (deep-link, Mark as Read, Copy OTP, lock-screen privacy), and Settings screen (theme & privacy).
+- [x] Add classified-message caching, `ContentObserver` sync, and full-thread search.
+- [x] Add Android Adaptive Launcher Icon (`mipmap-anydpi-v26`), monochrome notification icon, R8/ProGuard rules, and Fastlane/F-Droid store metadata (`fastlane/metadata/android/en-US/`).
 
 ## Required before Google Play internal testing
 
@@ -28,9 +32,9 @@ Updated: October 31, 2026
 
 ## Required before F-Droid submission
 
-- [ ] Confirm all bundled dependencies and build plugins are free software and available from accepted source repositories.
-- [ ] Provide F-Droid metadata, source/reproducible-build instructions, and the final privacy policy URL.
-- [ ] Complete physical-device SMS tests and clearly disclose that MMS is unsupported; verify role behavior on Android 8 through current supported releases.
+- [x] Confirm all bundled dependencies and build plugins are free software (AndroidX, Kotlin, Compose, Room, JUnit) and available from accepted source repositories.
+- [x] Provide Fastlane/F-Droid metadata (`fastlane/metadata/android/en-US/`).
+- [ ] Add final hosted privacy policy URL and complete physical-device SMS verification across Android 8–16.
 
 ## User-device recovery for local APK installs
 

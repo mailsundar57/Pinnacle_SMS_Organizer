@@ -1,0 +1,6 @@
+- Initial release of Pinnacle SMS Organizer (v1.0.0)
+- Offline-first on-device SMS classification (Personal, Transactions, OTPs, Promotions, Other)
+- Full default SMS app support: send, receive, multipart tracking, failed-message retry, quick-reply via RESPOND_VIA_MESSAGE, and message/thread deletion
+- Inline conversation reply with live GSM-7/Unicode SMS segment counter
+- Rich notifications with Mark as Read, Copy OTP, deep-linking, and lock-screen privacy
+- Settings screen with System/Light/Dark theme and SMS handler diagnostics

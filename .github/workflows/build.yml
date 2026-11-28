@@ -36,6 +36,9 @@ jobs:
     - name: Build Debug APK
       run: ./gradlew assembleDebug --stacktrace
 
+    - name: Verify Release R8 & AAB Build
+      run: ./gradlew bundleRelease --stacktrace
+
     - name: Upload Debug APK Artifact
       uses: actions/upload-artifact@v4
       with:
