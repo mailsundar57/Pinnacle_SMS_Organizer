@@ -3,8 +3,12 @@ package com.pinnacle.smsorganizer.ui.conversation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -15,31 +19,40 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pinnacle.smsorganizer.data.model.MmsAttachment
 import com.pinnacle.smsorganizer.data.model.SmsDeliveryStatus
 import com.pinnacle.smsorganizer.data.model.SmsMessage
 import com.pinnacle.smsorganizer.data.model.TransactionType
@@ -47,6 +60,8 @@ import com.pinnacle.smsorganizer.ui.theme.CategoryOtps
 import com.pinnacle.smsorganizer.ui.theme.CategoryOtpsContainer
 import com.pinnacle.smsorganizer.ui.theme.CategoryTransactions
 import com.pinnacle.smsorganizer.ui.theme.CategoryTransactionsContainer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -198,13 +213,23 @@ fun MessageBubble(
                     }
                 }
 
+                // MMS attachments (inline images + clickable media chips)
+                if (message.attachments.isNotEmpty()) {
+                    message.attachments.forEach { attachment ->
+                        MmsAttachmentView(attachment = attachment)
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                }
+
                 // Main body text
-                Text(
-                    text = message.body,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = textColor,
-                    lineHeight = 20.sp
-                )
+                if (message.body.isNotBlank()) {
+                    Text(
+                        text = message.body,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = textColor,
+                        lineHeight = 20.sp
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -213,6 +238,14 @@ fun MessageBubble(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.End)
                 ) {
+                    if (message.isMms) {
+                        Text(
+                            text = "MMS • ",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.sp,
+                            color = textColor.copy(alpha = 0.7f)
+                        )
+                    }
                     if (isOutbound && message.deliveryStatus == SmsDeliveryStatus.SENDING) {
                         Text(
                             text = "Sending… • ",
@@ -264,5 +297,77 @@ fun MessageBubble(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MmsAttachmentView(attachment: MmsAttachment) {
+    val context = LocalContext.current
+    if (attachment.isImage) {
+        val imageBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = attachment.contentUri) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    val uri = Uri.parse(attachment.contentUri)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, bounds)
+                    }
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                    var sample = 1
+                    while (maxDim / sample > 1080) sample *= 2
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, decodeOpts)?.asImageBitmap()
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+
+        val bmp = imageBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = attachment.fileName ?: "MMS photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { openAttachment(context, attachment) }
+            )
+            return
+        }
+    }
+
+    AssistChip(
+        onClick = { openAttachment(context, attachment) },
+        label = {
+            Text(
+                text = attachment.fileName?.takeIf { it.isNotBlank() }
+                    ?: attachment.contentType.substringBefore(';'),
+                fontSize = 12.sp
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.AttachFile,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    )
+}
+
+private fun openAttachment(context: Context, attachment: MmsAttachment) {
+    try {
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(attachment.contentUri), attachment.contentType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(viewIntent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "No app available to open this attachment", Toast.LENGTH_SHORT).show()
     }
 }

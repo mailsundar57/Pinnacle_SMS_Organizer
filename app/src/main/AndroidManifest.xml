@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
+    <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
     <!-- Optional on-device permission for contact names, avatars, and recipient autocomplete. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -86,7 +88,7 @@
             android:name=".data.receiver.SmsNotificationActionReceiver"
             android:exported="false" />
 
-        <!-- Android SMS-role eligibility requires this route; MMS is not supported by the app. -->
+        <!-- Handles incoming MMS WAP Push notifications when Pinnacle is default SMS app. -->
         <receiver
             android:name=".data.receiver.RequiredSmsRoleWapPushReceiver"
             android:permission="android.permission.BROADCAST_WAP_PUSH"
@@ -96,6 +98,20 @@
                 <data android:mimeType="application/vnd.wap.mms-message" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".data.receiver.MmsDownloadResultReceiver"
+            android:exported="false" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- Headless Service for responding via message (Default SMS app requirement) -->
         <service

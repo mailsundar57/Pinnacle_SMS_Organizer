@@ -7,6 +7,16 @@ enum class SmsDeliveryStatus {
     FAILED
 }
 
+data class MmsAttachment(
+    val partId: Long,
+    val contentUri: String,
+    val contentType: String,
+    val fileName: String? = null
+) {
+    val isImage: Boolean
+        get() = contentType.startsWith("image/", ignoreCase = true)
+}
+
 data class SmsMessage(
     val id: Long,
     val threadId: Long,
@@ -18,6 +28,9 @@ data class SmsMessage(
     val isRead: Boolean = true,
     val isFromMe: Boolean = false,
     val deliveryStatus: SmsDeliveryStatus = SmsDeliveryStatus.NONE,
+    val isMms: Boolean = false,
+    val attachments: List<MmsAttachment> = emptyList(),
+    val participants: List<String> = emptyList(),
     val category: SmsCategory = SmsCategory.OTHER,
     val otpInfo: OtpInfo? = null,
     val transactionInfo: TransactionInfo? = null

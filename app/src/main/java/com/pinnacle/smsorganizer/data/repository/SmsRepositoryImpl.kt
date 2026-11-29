@@ -8,6 +8,7 @@ import com.pinnacle.smsorganizer.data.model.SmsCategory
 import com.pinnacle.smsorganizer.data.model.SmsConversation
 import com.pinnacle.smsorganizer.data.model.SmsMessage
 import com.pinnacle.smsorganizer.data.provider.ContactReader
+import com.pinnacle.smsorganizer.data.provider.MmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsSendResult
 import com.pinnacle.smsorganizer.data.provider.SmsSender
@@ -30,6 +31,7 @@ class SmsRepositoryImpl(
     private val categoryOverrideDao: CategoryOverrideDao,
     private val threadStateDao: ThreadStateDao,
     private val smsSender: SmsSender = SmsSender(null),
+    private val mmsProviderReader: MmsProviderReader = MmsProviderReader(null),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : SmsRepository {
 
@@ -329,8 +331,8 @@ class SmsRepositoryImpl(
     }
 
     private fun fetchRealMessages(): List<SmsMessage> {
-        val rawList = smsProviderReader.queryAllMessages()
-        return rawList.map { raw ->
+        val rawSmsList = smsProviderReader.queryAllMessages()
+        val smsMessages = rawSmsList.map { raw ->
             val contactInfo = if (SmsClassifier.isPhoneNumber(raw.address)) {
                 contactReader.getContactInfo(raw.address)
             } else {
@@ -362,6 +364,12 @@ class SmsRepositoryImpl(
                 transactionInfo = txInfo
             )
         }
+
+        val mmsMessages = mmsProviderReader.queryAllMms().map { rawMms ->
+            mapRawMms(rawMms, overrideCategory = null)
+        }
+
+        return (smsMessages + mmsMessages).sortedByDescending { it.date }
     }
 
     private fun fetchRealThreadMessages(
@@ -369,7 +377,7 @@ class SmsRepositoryImpl(
         overrideMap: Map<String, SmsCategory>
     ): List<SmsMessage> {
         val rawList = smsProviderReader.queryMessagesForThread(threadId)
-        return rawList.map { raw ->
+        val smsMessages = rawList.map { raw ->
             val contactInfo = if (SmsClassifier.isPhoneNumber(raw.address)) {
                 contactReader.getContactInfo(raw.address)
             } else {
@@ -402,5 +410,48 @@ class SmsRepositoryImpl(
                 transactionInfo = txInfo
             )
         }
+
+        val mmsMessages = mmsProviderReader.queryMmsForThread(threadId).map { rawMms ->
+            val override = overrideMap[PhoneNumberNormalizer.canonicalKey(rawMms.address)]
+            mapRawMms(rawMms, overrideCategory = override)
+        }
+
+        return (smsMessages + mmsMessages).sortedBy { it.date }
+    }
+
+    private fun mapRawMms(
+        rawMms: com.pinnacle.smsorganizer.data.provider.RawMms,
+        overrideCategory: SmsCategory?
+    ): SmsMessage {
+        val contactInfo = if (SmsClassifier.isPhoneNumber(rawMms.address)) {
+            contactReader.getContactInfo(rawMms.address)
+        } else {
+            null
+        }
+        val category = SmsClassifier.classify(
+            body = rawMms.body,
+            address = rawMms.address,
+            timestamp = rawMms.dateMillis,
+            userOverrideCategory = overrideCategory
+        )
+        return SmsMessage(
+            // Use negative ID namespace so MMS IDs never collide with Telephony.Sms._ID keys
+            id = -rawMms.mmsId.coerceAtLeast(1L),
+            threadId = rawMms.threadId,
+            address = rawMms.address,
+            senderName = contactInfo?.displayName,
+            senderPhotoUri = contactInfo?.photoUri,
+            body = rawMms.body,
+            date = rawMms.dateMillis,
+            isRead = rawMms.isRead,
+            isFromMe = rawMms.isFromMe,
+            deliveryStatus = rawMms.deliveryStatus,
+            isMms = true,
+            attachments = rawMms.attachments,
+            participants = rawMms.participants,
+            category = category,
+            otpInfo = OtpExtractor.extractOtp(rawMms.body, rawMms.address, rawMms.dateMillis),
+            transactionInfo = TransactionExtractor.extractTransaction(rawMms.body)
+        )
     }
 }

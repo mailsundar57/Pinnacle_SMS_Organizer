@@ -4,10 +4,13 @@ import com.pinnacle.smsorganizer.data.local.CategoryOverrideDao
 import com.pinnacle.smsorganizer.data.local.CategoryOverrideEntity
 import com.pinnacle.smsorganizer.data.local.ThreadStateDao
 import com.pinnacle.smsorganizer.data.local.ThreadStateEntity
+import com.pinnacle.smsorganizer.data.model.MmsAttachment
 import com.pinnacle.smsorganizer.data.model.SmsCategory
 import com.pinnacle.smsorganizer.data.model.SmsDeliveryStatus
 import com.pinnacle.smsorganizer.data.provider.ContactInfo
 import com.pinnacle.smsorganizer.data.provider.ContactReader
+import com.pinnacle.smsorganizer.data.provider.MmsProviderReader
+import com.pinnacle.smsorganizer.data.provider.RawMms
 import com.pinnacle.smsorganizer.data.provider.RawSms
 import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsSendResult
@@ -149,6 +152,19 @@ class FakeSmsSender : SmsSender(null) {
     }
 }
 
+class FakeMmsProviderReader(
+    private val mmsMessages: MutableList<RawMms> = mutableListOf()
+) : MmsProviderReader(null) {
+    fun setMmsMessages(items: List<RawMms>) {
+        mmsMessages.clear()
+        mmsMessages.addAll(items)
+    }
+
+    override fun queryAllMms(limit: Int): List<RawMms> = mmsMessages.take(limit)
+    override fun queryMmsForThread(threadId: Long): List<RawMms> =
+        mmsMessages.filter { it.threadId == threadId }
+}
+
 class FakeContactReader : ContactReader(null) {
     private val contacts = mutableMapOf<String, ContactInfo>()
 
@@ -170,6 +186,7 @@ class SmsRepositoryTest {
     private lateinit var categoryOverrideDao: FakeCategoryOverrideDao
     private lateinit var threadStateDao: FakeThreadStateDao
     private lateinit var fakeSmsReader: FakeSmsProviderReader
+    private lateinit var fakeMmsReader: FakeMmsProviderReader
     private lateinit var fakeContactReader: FakeContactReader
     private lateinit var fakeSmsSender: FakeSmsSender
     private lateinit var repository: SmsRepositoryImpl
@@ -179,6 +196,7 @@ class SmsRepositoryTest {
         categoryOverrideDao = FakeCategoryOverrideDao()
         threadStateDao = FakeThreadStateDao()
         fakeSmsReader = FakeSmsProviderReader()
+        fakeMmsReader = FakeMmsProviderReader()
         fakeContactReader = FakeContactReader()
         fakeSmsSender = FakeSmsSender()
 
@@ -188,6 +206,7 @@ class SmsRepositoryTest {
             categoryOverrideDao = categoryOverrideDao,
             threadStateDao = threadStateDao,
             smsSender = fakeSmsSender,
+            mmsProviderReader = fakeMmsReader,
             ioDispatcher = testDispatcher
         )
     }
@@ -536,5 +555,41 @@ class SmsRepositoryTest {
 
         val search = repository.getConversations(searchQuery = "XYZ-777").first()
         assertEquals(1, search.size)
+    }
+
+    @Test
+    fun testMmsMergedWithSmsWithoutIdCollision() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setMessages(
+            listOf(RawSms(1, 555, "+14155551234", now - 5000, "Sending you the photo", true, false))
+        )
+        fakeMmsReader.setMmsMessages(
+            listOf(
+                RawMms(
+                    mmsId = 1, // Same numeric ID as SMS, must not collide!
+                    threadId = 555,
+                    address = "+14155551234",
+                    participants = listOf("+14155551234", "+14155559999"),
+                    dateMillis = now,
+                    body = "Beach sunset photo",
+                    isRead = false,
+                    isFromMe = false,
+                    deliveryStatus = SmsDeliveryStatus.NONE,
+                    attachments = listOf(MmsAttachment(10, "content://mms/part/10", "image/jpeg", "sunset.jpg"))
+                )
+            )
+        )
+
+        val threadMsgs = repository.getMessagesForThread(555L).first()
+        assertEquals(2, threadMsgs.size)
+        assertEquals(1L, threadMsgs[0].id)
+        assertEquals(-1L, threadMsgs[1].id)
+        assertTrue(threadMsgs[1].isMms)
+        assertEquals(1, threadMsgs[1].attachments.size)
+        assertTrue(threadMsgs[1].attachments.first().isImage)
+
+        val search = repository.getConversations(searchQuery = "sunset").first()
+        assertEquals(1, search.size)
+        assertEquals(555L, search.first().threadId)
     }
 }

@@ -196,7 +196,7 @@ fun SettingsScreen(
                 supportingContent = {
                     Text(
                         "100% on-device classification with zero internet permission or analytics. " +
-                            "Supports SMS messaging only (MMS is not supported). Licensed under Apache-2.0."
+                            "Supports SMS sending/receiving and viewing/receiving MMS. Sending MMS and RCS chat are not supported. Licensed under Apache-2.0."
                     )
                 },
                 leadingContent = {

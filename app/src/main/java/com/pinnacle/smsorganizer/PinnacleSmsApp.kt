@@ -8,6 +8,7 @@ import android.provider.Telephony
 import com.pinnacle.smsorganizer.data.local.AppPreferences
 import com.pinnacle.smsorganizer.data.local.SmsDatabase
 import com.pinnacle.smsorganizer.data.provider.ContactReader
+import com.pinnacle.smsorganizer.data.provider.MmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsSender
 import com.pinnacle.smsorganizer.data.repository.SmsRepository
@@ -41,6 +42,7 @@ class PinnacleSmsApp : Application() {
         database = SmsDatabase.getInstance(this)
         preferences = AppPreferences(this)
         val smsProviderReader = SmsProviderReader(this)
+        val mmsProviderReader = MmsProviderReader(this)
         contactReader = ContactReader(this)
         val smsSender = SmsSender(this)
 
@@ -49,7 +51,8 @@ class PinnacleSmsApp : Application() {
             contactReader = contactReader,
             categoryOverrideDao = database.categoryOverrideDao(),
             threadStateDao = database.threadStateDao(),
-            smsSender = smsSender
+            smsSender = smsSender,
+            mmsProviderReader = mmsProviderReader
         )
 
         registerSmsContentObserver()
@@ -57,23 +60,21 @@ class PinnacleSmsApp : Application() {
 
     private fun registerSmsContentObserver() {
         try {
-            contentResolver.registerContentObserver(
-                Telephony.Sms.CONTENT_URI,
-                true,
-                object : ContentObserver(Handler(Looper.getMainLooper())) {
-                    override fun onChange(selfChange: Boolean) {
-                        val impl = repository as? SmsRepositoryImpl
-                        if (impl?.shouldSuppressExternalRefresh() == true) {
-                            return
-                        }
-                        observerDebounceJob?.cancel()
-                        observerDebounceJob = appScope.launch {
-                            delay(250L)
-                            repository.refresh()
-                        }
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    val impl = repository as? SmsRepositoryImpl
+                    if (impl?.shouldSuppressExternalRefresh() == true) {
+                        return
+                    }
+                    observerDebounceJob?.cancel()
+                    observerDebounceJob = appScope.launch {
+                        delay(250L)
+                        repository.refresh()
                     }
                 }
-            )
+            }
+            contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer)
+            contentResolver.registerContentObserver(Telephony.Mms.CONTENT_URI, true, observer)
         } catch (_: SecurityException) {
             // Safe to ignore if SMS provider access is restricted.
         }
