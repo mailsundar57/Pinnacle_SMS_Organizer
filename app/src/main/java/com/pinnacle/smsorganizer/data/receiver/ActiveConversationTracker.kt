@@ -36,6 +36,7 @@ object ActiveConversationTracker {
 
     fun cancelNotificationForThread(context: Context, threadId: Long) {
         if (threadId <= 0L) return
+        NotificationThreadHistory.clear(threadId)
         try {
             NotificationManagerCompat.from(context).cancel(notificationIdForThread(threadId))
         } catch (_: SecurityException) {

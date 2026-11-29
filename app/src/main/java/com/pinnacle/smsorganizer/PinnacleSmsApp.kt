@@ -13,6 +13,7 @@ import com.pinnacle.smsorganizer.data.provider.MmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SimSubscriptionReader
 import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsSender
+import com.pinnacle.smsorganizer.data.receiver.SmsNotificationManager
 import com.pinnacle.smsorganizer.data.repository.SmsRepository
 import com.pinnacle.smsorganizer.data.repository.SmsRepositoryImpl
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +65,7 @@ class PinnacleSmsApp : Application() {
             blockedNumberHelper = blockedNumberHelper
         )
 
+        SmsNotificationManager.ensureChannels(this)
         registerSmsContentObserver()
     }
 

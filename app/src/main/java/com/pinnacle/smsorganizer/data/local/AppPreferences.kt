@@ -1,6 +1,7 @@
 package com.pinnacle.smsorganizer.data.local
 
 import android.content.Context
+import com.pinnacle.smsorganizer.data.model.SmsCategory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,7 +14,8 @@ enum class ThemeMode {
 
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val hideNotificationContentOnLockScreen: Boolean = true
+    val hideNotificationContentOnLockScreen: Boolean = true,
+    val mutedCategories: Set<SmsCategory> = setOf(SmsCategory.PROMOTIONS)
 )
 
 class AppPreferences(context: Context) {
@@ -31,9 +33,18 @@ class AppPreferences(context: Context) {
             ThemeMode.SYSTEM
         }
         val hideOnLockScreen = prefs.getBoolean(KEY_HIDE_LOCKSCREEN_CONTENT, true)
+        val mutedRaw = prefs.getStringSet(KEY_MUTED_CATEGORIES, setOf(SmsCategory.PROMOTIONS.name)).orEmpty()
+        val muted = mutedRaw.mapNotNull {
+            try {
+                SmsCategory.valueOf(it)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }.toSet()
         return UserSettings(
             themeMode = themeMode,
-            hideNotificationContentOnLockScreen = hideOnLockScreen
+            hideNotificationContentOnLockScreen = hideOnLockScreen,
+            mutedCategories = muted
         )
     }
 
@@ -47,9 +58,20 @@ class AppPreferences(context: Context) {
         _settings.value = _settings.value.copy(hideNotificationContentOnLockScreen = hide)
     }
 
+    fun setCategoryMuted(category: SmsCategory, muted: Boolean) {
+        val updated = if (muted) {
+            _settings.value.mutedCategories + category
+        } else {
+            _settings.value.mutedCategories - category
+        }
+        prefs.edit().putStringSet(KEY_MUTED_CATEGORIES, updated.map { it.name }.toSet()).apply()
+        _settings.value = _settings.value.copy(mutedCategories = updated)
+    }
+
     companion object {
         private const val PREFS_NAME = "pinnacle_sms_preferences"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_HIDE_LOCKSCREEN_CONTENT = "hide_lockscreen_content"
+        private const val KEY_MUTED_CATEGORIES = "muted_categories"
     }
 }

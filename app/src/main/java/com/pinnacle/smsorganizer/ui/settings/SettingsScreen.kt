@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material3.AlertDialog
@@ -53,6 +54,7 @@ import androidx.core.content.ContextCompat
 import com.pinnacle.smsorganizer.PinnacleSmsApp
 import com.pinnacle.smsorganizer.data.local.AppPreferences
 import com.pinnacle.smsorganizer.data.local.ThemeMode
+import com.pinnacle.smsorganizer.data.model.SmsCategory
 import com.pinnacle.smsorganizer.diagnostics.SmsHandlerDiagnostics
 import kotlinx.coroutines.launch
 
@@ -183,6 +185,26 @@ fun SettingsScreen(
                     )
                 }
             )
+            SmsCategory.entries.forEach { category ->
+                val isEnabled = category !in settings.mutedCategories
+                ListItem(
+                    headlineContent = { Text("${category.title} notifications") },
+                    supportingContent = {
+                        Text(if (isEnabled) "Notify on new ${category.title.lowercase()} SMS" else "Muted")
+                    },
+                    leadingContent = {
+                        Icon(Icons.Default.Notifications, contentDescription = null)
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = isEnabled,
+                            onCheckedChange = { enabled ->
+                                preferences.setCategoryMuted(category, muted = !enabled)
+                            }
+                        )
+                    }
+                )
+            }
 
             ListItem(
                 headlineContent = { Text("Blocked senders") },
