@@ -251,6 +251,35 @@ class SmsNotificationActionReceiver : BroadcastReceiver() {
 
 class SmsSendResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_DELIVERED) {
+            if (resultCode == Activity.RESULT_OK) {
+                val pendingResult = goAsync()
+                val appContext = context.applicationContext
+                val messageUri = intent.data
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        messageUri?.let { uri ->
+                            try {
+                                appContext.contentResolver.update(
+                                    uri,
+                                    ContentValues().apply {
+                                        put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_COMPLETE)
+                                    },
+                                    null,
+                                    null
+                                )
+                            } catch (_: SecurityException) {
+                                // Ignore if role was revoked
+                            }
+                        }
+                        (appContext as? PinnacleSmsApp)?.repository?.refresh()
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
+            return
+        }
         if (intent.action != ACTION_SENT) return
 
         val partSuccess = resultCode == Activity.RESULT_OK
@@ -306,6 +335,7 @@ class SmsSendResultReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_SENT = "com.pinnacle.smsorganizer.SMS_SENT"
+        const val ACTION_DELIVERED = "com.pinnacle.smsorganizer.SMS_DELIVERED"
         const val EXTRA_MESSAGE_KEY = "extra_message_key"
         const val EXTRA_PART_COUNT = "extra_part_count"
         const val EXTRA_PART_INDEX = "extra_part_index"

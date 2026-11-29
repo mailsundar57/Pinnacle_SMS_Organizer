@@ -23,6 +23,7 @@ data class ConversationUiState(
     val messages: List<SmsMessage> = emptyList(),
     val isRead: Boolean = true,
     val showCategoryDialog: Boolean = false,
+    val draftText: String = "",
     val hasSmsPermission: Boolean = true,
     val isDefaultSmsApp: Boolean = false,
     val isDemoMode: Boolean = false
@@ -41,12 +42,14 @@ class ConversationViewModel(
 ) : ViewModel() {
 
     private val _showCategoryDialog = MutableStateFlow(false)
+    private val _draftText = MutableStateFlow("")
 
     val uiState: StateFlow<ConversationUiState> = combine(
         repository.getMessagesForThread(threadId),
         repository.isDemoModeEnabled(),
-        _showCategoryDialog
-    ) { messages, isDemo, showDialog ->
+        _showCategoryDialog,
+        _draftText
+    ) { messages, isDemo, showDialog, draft ->
         val latest = messages.lastOrNull()
         val cat = latest?.category ?: SmsCategory.OTHER
         val name = latest?.senderName
@@ -61,6 +64,7 @@ class ConversationViewModel(
             messages = messages,
             isRead = isRead,
             showCategoryDialog = showDialog,
+            draftText = draft,
             hasSmsPermission = repository.hasSmsPermission(),
             isDefaultSmsApp = repository.isDefaultSmsApp(),
             isDemoMode = isDemo
@@ -77,8 +81,21 @@ class ConversationViewModel(
     )
 
     init {
-        // Automatically mark thread as read when user opens conversation
+        // Automatically mark thread as read when user opens conversation and load saved draft
         markAsRead()
+        viewModelScope.launch {
+            val savedDraft = repository.getDraft(threadId)
+            if (!savedDraft.isNullOrBlank()) {
+                _draftText.value = savedDraft
+            }
+        }
+    }
+
+    fun onDraftChanged(text: String) {
+        _draftText.value = text
+        viewModelScope.launch {
+            repository.saveDraft(threadId, text)
+        }
     }
 
     fun markAsRead() {
@@ -109,9 +126,9 @@ class ConversationViewModel(
         }
     }
 
-    fun retryMessage(message: SmsMessage, onError: (String) -> Unit = {}) {
+    fun retryMessage(message: SmsMessage, subscriptionId: Int? = null, onError: (String) -> Unit = {}) {
         viewModelScope.launch {
-            val result = repository.retrySms(message.id, message.address, message.body)
+            val result = repository.retrySms(message.id, message.address, message.body, subscriptionId)
             if (result is SmsSendResult.Error) {
                 onError(result.reason)
             }
@@ -120,16 +137,35 @@ class ConversationViewModel(
 
     fun sendMessage(
         body: String,
+        subscriptionId: Int? = null,
         onQueued: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            when (val result = repository.sendSms(address, trimmed)) {
-                is SmsSendResult.Queued -> onQueued()
+            when (val result = repository.sendSms(address, trimmed, subscriptionId)) {
+                is SmsSendResult.Queued -> {
+                    _draftText.value = ""
+                    repository.saveDraft(threadId, null)
+                    onQueued()
+                }
                 is SmsSendResult.Error -> onError(result.reason)
             }
+        }
+    }
+
+    fun archiveConversation(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.setConversationArchived(threadId, true)
+            onDone()
+        }
+    }
+
+    fun blockSender(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.blockSender(address)
+            onDone()
         }
     }
 

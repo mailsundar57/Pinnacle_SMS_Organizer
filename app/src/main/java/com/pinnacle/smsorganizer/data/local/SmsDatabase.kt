@@ -5,25 +5,45 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
         CategoryOverrideEntity::class,
-        ThreadStateEntity::class
+        ThreadStateEntity::class,
+        BlockedSenderEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class SmsDatabase : RoomDatabase() {
 
     abstract fun categoryOverrideDao(): CategoryOverrideDao
     abstract fun threadStateDao(): ThreadStateDao
+    abstract fun blockedSenderDao(): BlockedSenderDao
 
     companion object {
         @Volatile
         private var INSTANCE: SmsDatabase? = null
 
-        val MIGRATIONS: Array<Migration> = emptyArray()
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE thread_states ADD COLUMN isArchived INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE thread_states ADD COLUMN draftText TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `blocked_senders` (
+                        `canonicalKey` TEXT NOT NULL,
+                        `displayAddress` TEXT NOT NULL,
+                        `blockedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`canonicalKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
 
         fun getInstance(context: Context): SmsDatabase {
             return INSTANCE ?: synchronized(this) {

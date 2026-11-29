@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -34,7 +35,9 @@ import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -68,12 +71,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pinnacle.smsorganizer.PinnacleSmsApp
 import com.pinnacle.smsorganizer.data.model.SmsMessage
+import com.pinnacle.smsorganizer.data.provider.SimSubscription
 import com.pinnacle.smsorganizer.data.receiver.ActiveConversationTracker
+import com.pinnacle.smsorganizer.domain.classifier.DateHeaderFormatter
 import com.pinnacle.smsorganizer.domain.classifier.PhoneNumberNormalizer
 import com.pinnacle.smsorganizer.domain.classifier.SmsSegmentCalculator
 import com.pinnacle.smsorganizer.ui.components.CategoryBadge
 import com.pinnacle.smsorganizer.ui.components.CategoryOverrideDialog
+import com.pinnacle.smsorganizer.ui.compose.ComposeSmsActivity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -88,13 +95,17 @@ fun ConversationScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val app = context.applicationContext as? PinnacleSmsApp
+    val activeSims = remember { app?.simSubscriptionReader?.getActiveSubscriptions().orEmpty() }
+    var selectedSimIndex by remember { mutableStateOf(0) }
+    val selectedSim: SimSubscription? = activeSims.getOrNull(selectedSimIndex)
     val listState = rememberLazyListState()
     var showMenu by remember { mutableStateOf(false) }
-    var draftText by remember { mutableStateOf("") }
     var selectedMessageForActions by remember { mutableStateOf<SmsMessage?>(null) }
     var messageForDetails by remember { mutableStateOf<SmsMessage?>(null) }
     var messagePendingDelete by remember { mutableStateOf<SmsMessage?>(null) }
     var showDeleteThreadDialog by remember { mutableStateOf(false) }
+    var showBlockDialog by remember { mutableStateOf(false) }
 
     // Track active thread & clear any pending notifications for this thread
     DisposableEffect(state.threadId) {
@@ -216,6 +227,23 @@ fun ConversationScreen(
                                     viewModel.openCategoryDialog()
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text("Archive Conversation") },
+                                onClick = {
+                                    showMenu = false
+                                    viewModel.archiveConversation {
+                                        Toast.makeText(context, "Conversation archived", Toast.LENGTH_SHORT).show()
+                                        onNavigateBack()
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Block Sender") },
+                                onClick = {
+                                    showMenu = false
+                                    showBlockDialog = true
+                                }
+                            )
                             if (state.canDeleteSms) {
                                 DropdownMenuItem(
                                     text = {
@@ -241,14 +269,21 @@ fun ConversationScreen(
         bottomBar = {
             if (state.canSendSms) {
                 InlineReplyBar(
-                    draftText = draftText,
-                    onDraftChanged = { draftText = it },
+                    draftText = state.draftText,
+                    onDraftChanged = viewModel::onDraftChanged,
+                    activeSims = activeSims,
+                    selectedSim = selectedSim,
+                    onCycleSim = {
+                        if (activeSims.isNotEmpty()) {
+                            selectedSimIndex = (selectedSimIndex + 1) % activeSims.size
+                        }
+                    },
                     onSend = {
-                        val toSend = draftText
+                        val toSend = state.draftText
                         viewModel.sendMessage(
                             body = toSend,
+                            subscriptionId = selectedSim?.subscriptionId,
                             onQueued = {
-                                draftText = ""
                                 Toast.makeText(context, "SMS queued for sending.", Toast.LENGTH_SHORT).show()
                             },
                             onError = { reason ->
@@ -306,12 +341,28 @@ fun ConversationScreen(
                         state = listState,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(state.messages, key = { it.id }) { message ->
+                        val messages = state.messages
+                        items(
+                            count = messages.size,
+                            key = { idx -> messages[idx].id }
+                        ) { idx ->
+                            val message = messages[idx]
+                            val showDateHeader = idx == 0 ||
+                                DateHeaderFormatter.dayBucketKey(messages[idx - 1].date) !=
+                                DateHeaderFormatter.dayBucketKey(message.date)
+
+                            if (showDateHeader) {
+                                DateSeparatorHeader(timestampMillis = message.date)
+                            }
+
                             MessageBubble(
                                 message = message,
                                 onRetry = if (state.canSendSms) {
                                     { failedMessage ->
-                                        viewModel.retryMessage(failedMessage) { reason ->
+                                        viewModel.retryMessage(
+                                            failedMessage,
+                                            subscriptionId = selectedSim?.subscriptionId
+                                        ) { reason ->
                                             Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
                                         }
                                     }
@@ -351,6 +402,18 @@ fun ConversationScreen(
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("SMS", msg.body))
                             Toast.makeText(context, "Message copied", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                    ListItem(
+                        headlineContent = { Text("Forward") },
+                        leadingContent = { Icon(Icons.AutoMirrored.Filled.Forward, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            selectedMessageForActions = null
+                            context.startActivity(
+                                Intent(context, ComposeSmsActivity::class.java).apply {
+                                    putExtra(Intent.EXTRA_TEXT, msg.body)
+                                }
+                            )
                         }
                     )
                     ListItem(
@@ -474,6 +537,56 @@ fun ConversationScreen(
             }
         )
     }
+
+    if (showBlockDialog) {
+        AlertDialog(
+            onDismissRequest = { showBlockDialog = false },
+            title = { Text("Block sender?") },
+            text = {
+                Text(
+                    "Messages from ${state.senderName ?: state.address} will be hidden from your inbox. " +
+                        "You can unblock senders anytime in Settings."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBlockDialog = false
+                    viewModel.blockSender {
+                        Toast.makeText(context, "Sender blocked", Toast.LENGTH_SHORT).show()
+                        onNavigateBack()
+                    }
+                }) {
+                    Text("Block", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBlockDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DateSeparatorHeader(timestampMillis: Long) {
+    val label = remember(timestampMillis) { DateHeaderFormatter.formatDateHeader(timestampMillis) }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -521,6 +634,9 @@ private fun ReadOnlyReplyBanner(
 private fun InlineReplyBar(
     draftText: String,
     onDraftChanged: (String) -> Unit,
+    activeSims: List<SimSubscription> = emptyList(),
+    selectedSim: SimSubscription? = null,
+    onCycleSim: () -> Unit = {},
     onSend: () -> Unit
 ) {
     val segmentInfo = remember(draftText) { SmsSegmentCalculator.calculate(draftText) }
@@ -534,6 +650,22 @@ private fun InlineReplyBar(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            if (activeSims.size > 1 && selectedSim != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AssistChip(
+                        onClick = onCycleSim,
+                        label = { Text(selectedSim.label, style = MaterialTheme.typography.labelSmall) },
+                        leadingIcon = {
+                            Icon(Icons.Default.SimCard, contentDescription = "Switch SIM")
+                        }
+                    )
+                }
+            }
             Row(
                 verticalAlignment = Alignment.Bottom,
                 modifier = Modifier

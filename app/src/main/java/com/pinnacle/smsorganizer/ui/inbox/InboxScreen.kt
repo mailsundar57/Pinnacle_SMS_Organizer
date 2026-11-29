@@ -1,9 +1,6 @@
 package com.pinnacle.smsorganizer.ui.inbox
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,7 +23,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -61,11 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pinnacle.smsorganizer.data.model.SmsCategory
+import com.pinnacle.smsorganizer.diagnostics.SmsHandlerDiagnostics
 import com.pinnacle.smsorganizer.ui.components.CategoryOverrideDialog
 import com.pinnacle.smsorganizer.ui.components.DefaultSmsAppBanner
 import com.pinnacle.smsorganizer.ui.components.EmptyStateView
 import com.pinnacle.smsorganizer.ui.components.PermissionPrompt
-import com.pinnacle.smsorganizer.diagnostics.SmsHandlerDiagnostics
 import com.pinnacle.smsorganizer.ui.otp.OtpCard
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,6 +78,7 @@ fun InboxScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var threadPendingDelete by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var senderPendingBlock by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     Scaffold(
         floatingActionButton = {
@@ -127,7 +122,7 @@ fun InboxScreen(
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "SMS Organizer",
+                                    text = if (state.showArchived) "Archived" else "SMS Organizer",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -173,6 +168,21 @@ fun InboxScreen(
                                     expanded = showMenu,
                                     onDismissRequest = { showMenu = false }
                                 ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Mark all read") },
+                                        onClick = {
+                                            showMenu = false
+                                            viewModel.markAllVisibleRead()
+                                            Toast.makeText(context, "Marked visible conversations as read", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (state.showArchived) "Back to Inbox" else "Archived conversations") },
+                                        onClick = {
+                                            showMenu = false
+                                            viewModel.toggleShowArchived()
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(if (state.isDemoMode) "Disable Demo Mode" else "Enable Demo Mode") },
                                         onClick = {
@@ -220,7 +230,6 @@ fun InboxScreen(
                     )
                 )
 
-                // Category Tabs Bar
                 val tabs = listOf(
                     CategoryTabItem(null, "All", state.tabUnreadCounts[null] ?: 0),
                     CategoryTabItem(SmsCategory.PERSONAL, "Personal", state.tabUnreadCounts[SmsCategory.PERSONAL] ?: 0),
@@ -238,7 +247,6 @@ fun InboxScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                // Default SMS App Banner (shown in Read-Only SMS mode or Demo mode)
                 if (state.hasSmsPermission) {
                     DefaultSmsAppBanner(
                         isDefaultSmsApp = state.isDefaultSmsApp,
@@ -273,8 +281,7 @@ fun InboxScreen(
                     )
                 }
 
-                state.selectedCategory == SmsCategory.OTPS -> {
-                    // Dedicated OTP cards view
+                state.selectedCategory == SmsCategory.OTPS && !state.showArchived -> {
                     if (state.recentOtps.isEmpty()) {
                         EmptyStateView(
                             category = SmsCategory.OTPS,
@@ -319,6 +326,17 @@ fun InboxScreen(
                                 onChangeCategory = {
                                     viewModel.openCategoryOverride(conversation.address, conversation.category)
                                 },
+                                onToggleArchive = {
+                                    viewModel.setArchived(conversation.threadId, !conversation.isArchived)
+                                    Toast.makeText(
+                                        context,
+                                        if (conversation.isArchived) "Unarchived" else "Archived",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onBlock = {
+                                    senderPendingBlock = conversation.address to conversation.displayTitle
+                                },
                                 onDelete = if (state.isDefaultSmsApp && !state.isDemoMode) {
                                     { threadPendingDelete = conversation.threadId to conversation.displayTitle }
                                 } else null
@@ -333,7 +351,6 @@ fun InboxScreen(
                 }
             }
 
-            // Category Override Dialog
             state.senderForOverride?.let { (address, category) ->
                 CategoryOverrideDialog(
                     senderAddress = address,
@@ -386,6 +403,26 @@ fun InboxScreen(
             },
             dismissButton = {
                 TextButton(onClick = { threadPendingDelete = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    senderPendingBlock?.let { (address, title) ->
+        AlertDialog(
+            onDismissRequest = { senderPendingBlock = null },
+            title = { Text("Block $title?") },
+            text = { Text("Conversations from this sender will be hidden from your inbox. You can unblock them anytime in Settings.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    senderPendingBlock = null
+                    viewModel.blockSender(address)
+                    Toast.makeText(context, "Sender blocked", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Block", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { senderPendingBlock = null }) { Text("Cancel") }
             }
         )
     }

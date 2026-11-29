@@ -4,6 +4,7 @@ enum class SmsDeliveryStatus {
     NONE,
     SENDING,
     SENT,
+    DELIVERED,
     FAILED
 }
 

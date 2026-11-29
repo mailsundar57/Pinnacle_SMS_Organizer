@@ -7,8 +7,10 @@ import android.os.Looper
 import android.provider.Telephony
 import com.pinnacle.smsorganizer.data.local.AppPreferences
 import com.pinnacle.smsorganizer.data.local.SmsDatabase
+import com.pinnacle.smsorganizer.data.provider.BlockedNumberHelper
 import com.pinnacle.smsorganizer.data.provider.ContactReader
 import com.pinnacle.smsorganizer.data.provider.MmsProviderReader
+import com.pinnacle.smsorganizer.data.provider.SimSubscriptionReader
 import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsSender
 import com.pinnacle.smsorganizer.data.repository.SmsRepository
@@ -34,6 +36,9 @@ class PinnacleSmsApp : Application() {
     lateinit var contactReader: ContactReader
         private set
 
+    lateinit var simSubscriptionReader: SimSubscriptionReader
+        private set
+
     lateinit var repository: SmsRepository
         private set
 
@@ -44,7 +49,9 @@ class PinnacleSmsApp : Application() {
         val smsProviderReader = SmsProviderReader(this)
         val mmsProviderReader = MmsProviderReader(this)
         contactReader = ContactReader(this)
+        simSubscriptionReader = SimSubscriptionReader(this)
         val smsSender = SmsSender(this)
+        val blockedNumberHelper = BlockedNumberHelper(this)
 
         repository = SmsRepositoryImpl(
             smsProviderReader = smsProviderReader,
@@ -52,7 +59,9 @@ class PinnacleSmsApp : Application() {
             categoryOverrideDao = database.categoryOverrideDao(),
             threadStateDao = database.threadStateDao(),
             smsSender = smsSender,
-            mmsProviderReader = mmsProviderReader
+            mmsProviderReader = mmsProviderReader,
+            blockedSenderDao = database.blockedSenderDao(),
+            blockedNumberHelper = blockedNumberHelper
         )
 
         registerSmsContentObserver()

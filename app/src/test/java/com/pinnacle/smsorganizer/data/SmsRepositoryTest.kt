@@ -1,5 +1,7 @@
 package com.pinnacle.smsorganizer.data
 
+import com.pinnacle.smsorganizer.data.local.BlockedSenderDao
+import com.pinnacle.smsorganizer.data.local.BlockedSenderEntity
 import com.pinnacle.smsorganizer.data.local.CategoryOverrideDao
 import com.pinnacle.smsorganizer.data.local.CategoryOverrideEntity
 import com.pinnacle.smsorganizer.data.local.ThreadStateDao
@@ -141,13 +143,31 @@ class FakeSmsProviderReader(
     }
 }
 
+class FakeBlockedSenderDao : BlockedSenderDao {
+    private val blocked = MutableStateFlow<List<BlockedSenderEntity>>(emptyList())
+
+    override fun observeAllBlocked(): Flow<List<BlockedSenderEntity>> = blocked
+    override suspend fun getAllBlocked(): List<BlockedSenderEntity> = blocked.value
+    override suspend fun block(entity: BlockedSenderEntity) {
+        blocked.value = blocked.value.filterNot { it.canonicalKey == entity.canonicalKey } + entity
+    }
+    override suspend fun unblock(canonicalKey: String) {
+        blocked.value = blocked.value.filterNot { it.canonicalKey == canonicalKey }
+    }
+}
+
 class FakeSmsSender : SmsSender(null) {
-    data class Call(val address: String, val body: String, val existingMessageId: Long?)
+    data class Call(val address: String, val body: String, val existingMessageId: Long?, val subscriptionId: Int?)
     val calls = mutableListOf<Call>()
     var nextResult: SmsSendResult = SmsSendResult.Queued(null)
 
-    override fun sendSms(phoneNumber: String, text: String, existingMessageId: Long?): SmsSendResult {
-        calls.add(Call(phoneNumber, text, existingMessageId))
+    override fun sendSms(
+        phoneNumber: String,
+        text: String,
+        existingMessageId: Long?,
+        subscriptionId: Int?
+    ): SmsSendResult {
+        calls.add(Call(phoneNumber, text, existingMessageId, subscriptionId))
         return nextResult
     }
 }
@@ -185,6 +205,7 @@ class SmsRepositoryTest {
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var categoryOverrideDao: FakeCategoryOverrideDao
     private lateinit var threadStateDao: FakeThreadStateDao
+    private lateinit var blockedSenderDao: FakeBlockedSenderDao
     private lateinit var fakeSmsReader: FakeSmsProviderReader
     private lateinit var fakeMmsReader: FakeMmsProviderReader
     private lateinit var fakeContactReader: FakeContactReader
@@ -195,6 +216,7 @@ class SmsRepositoryTest {
     fun setup() {
         categoryOverrideDao = FakeCategoryOverrideDao()
         threadStateDao = FakeThreadStateDao()
+        blockedSenderDao = FakeBlockedSenderDao()
         fakeSmsReader = FakeSmsProviderReader()
         fakeMmsReader = FakeMmsProviderReader()
         fakeContactReader = FakeContactReader()
@@ -207,6 +229,7 @@ class SmsRepositoryTest {
             threadStateDao = threadStateDao,
             smsSender = fakeSmsSender,
             mmsProviderReader = fakeMmsReader,
+            blockedSenderDao = blockedSenderDao,
             ioDispatcher = testDispatcher
         )
     }
@@ -591,5 +614,40 @@ class SmsRepositoryTest {
         val search = repository.getConversations(searchQuery = "sunset").first()
         assertEquals(1, search.size)
         assertEquals(555L, search.first().threadId)
+    }
+
+    @Test
+    fun testArchiveDraftBlockAndMarkAllRead() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setMessages(
+            listOf(
+                RawSms(1, 11, "+91 98765 43210", now - 2000, "Hey!", false, false),
+                RawSms(2, 12, "SPAM-CO", now - 1000, "Buy now!", false, false)
+            )
+        )
+
+        // Save draft on thread 11
+        repository.saveDraft(11L, "See you soon")
+        assertEquals("See you soon", repository.getDraft(11L))
+        assertEquals("See you soon", repository.getConversations().first().first { it.threadId == 11L }.draftText)
+
+        // Archive thread 11: hidden from default inbox, visible when includeArchived = true
+        repository.setConversationArchived(11L, true)
+        assertEquals(1, repository.getConversations(includeArchived = false).first().size)
+        assertEquals(2, repository.getConversations(includeArchived = true).first().size)
+        repository.setConversationArchived(11L, false)
+
+        // Block SPAM-CO: hidden from both active and archived inbox
+        repository.blockSender("spam-co")
+        assertEquals(1, repository.getConversations(includeArchived = true).first().size)
+
+        // Unblock restores it
+        repository.unblockSender("SPAM-CO")
+        assertEquals(2, repository.getConversations(includeArchived = true).first().size)
+
+        // Mark all read clears unread count across both threads
+        repository.markAllRead(listOf(11L, 12L))
+        val allAfterRead = repository.getConversations().first()
+        assertTrue(allAfterRead.all { it.isRead && it.unreadCount == 0 })
     }
 }

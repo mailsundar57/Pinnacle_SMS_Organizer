@@ -61,6 +61,8 @@ fun ConversationItem(
     onToggleRead: () -> Unit,
     onTogglePin: () -> Unit,
     onChangeCategory: () -> Unit,
+    onToggleArchive: (() -> Unit)? = null,
+    onBlock: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -129,11 +131,22 @@ fun ConversationItem(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = conversation.latestMessage.body.replace("\n", " "),
+                text = if (!conversation.draftText.isNullOrBlank()) {
+                    "Draft: ${conversation.draftText.replace("\n", " ")}"
+                } else {
+                    conversation.latestMessage.body.replace("\n", " ")
+                },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (!conversation.isRead) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = if (!conversation.isRead) FontWeight.Medium else FontWeight.Normal,
+                color = when {
+                    !conversation.draftText.isNullOrBlank() -> MaterialTheme.colorScheme.error
+                    !conversation.isRead -> MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                fontWeight = if (!conversation.isRead || !conversation.draftText.isNullOrBlank()) {
+                    FontWeight.Medium
+                } else {
+                    FontWeight.Normal
+                },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -207,6 +220,24 @@ fun ConversationItem(
                         onChangeCategory()
                     }
                 )
+                if (onToggleArchive != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (conversation.isArchived) "Unarchive" else "Archive") },
+                        onClick = {
+                            showMenu = false
+                            onToggleArchive()
+                        }
+                    )
+                }
+                if (onBlock != null) {
+                    DropdownMenuItem(
+                        text = { Text("Block Sender") },
+                        onClick = {
+                            showMenu = false
+                            onBlock()
+                        }
+                    )
+                }
                 if (onDelete != null) {
                     DropdownMenuItem(
                         text = {

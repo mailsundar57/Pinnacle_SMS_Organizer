@@ -11,6 +11,8 @@ data class SmsConversation(
     val isRead: Boolean = true,
     val category: SmsCategory = SmsCategory.OTHER,
     val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
+    val draftText: String? = null,
     val hasUserCategoryOverride: Boolean = false,
     val allBodiesLowercase: List<String> = emptyList()
 ) {

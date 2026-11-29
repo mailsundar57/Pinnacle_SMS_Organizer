@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ContentCopy
@@ -31,15 +32,20 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,14 +54,19 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pinnacle.smsorganizer.data.model.MmsAttachment
 import com.pinnacle.smsorganizer.data.model.SmsDeliveryStatus
 import com.pinnacle.smsorganizer.data.model.SmsMessage
 import com.pinnacle.smsorganizer.data.model.TransactionType
+import com.pinnacle.smsorganizer.domain.classifier.DetectedEntityType
+import com.pinnacle.smsorganizer.domain.classifier.MessageLinkExtractor
 import com.pinnacle.smsorganizer.ui.theme.CategoryOtps
 import com.pinnacle.smsorganizer.ui.theme.CategoryOtpsContainer
 import com.pinnacle.smsorganizer.ui.theme.CategoryTransactions
@@ -221,19 +232,107 @@ fun MessageBubble(
                     }
                 }
 
-                // Main body text
+                // Main body text with clickable links, phones & emails (with scam-link confirmation)
                 if (message.body.isNotBlank()) {
-                    Text(
-                        text = message.body,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = textColor,
-                        lineHeight = 20.sp
-                    )
+                    var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
+                    val entities = remember(message.body) { MessageLinkExtractor.extract(message.body) }
+                    val linkColor = if (isOutbound) Color(0xFFBBDEFB) else MaterialTheme.colorScheme.primary
+
+                    if (entities.isEmpty()) {
+                        Text(
+                            text = message.body,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = textColor,
+                            lineHeight = 20.sp
+                        )
+                    } else {
+                        val annotated = remember(message.body, entities, linkColor) {
+                            buildAnnotatedString {
+                                append(message.body)
+                                entities.forEachIndexed { idx, entity ->
+                                    addStyle(
+                                        style = SpanStyle(
+                                            color = linkColor,
+                                            textDecoration = TextDecoration.Underline,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        start = entity.start,
+                                        end = entity.end
+                                    )
+                                    addStringAnnotation(
+                                        tag = "ENTITY",
+                                        annotation = idx.toString(),
+                                        start = entity.start,
+                                        end = entity.end
+                                    )
+                                }
+                            }
+                        }
+
+                        @Suppress("DEPRECATION")
+                        ClickableText(
+                            text = annotated,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                color = textColor,
+                                lineHeight = 20.sp
+                            ),
+                            onClick = { offset ->
+                                val idx = annotated.getStringAnnotations("ENTITY", offset, offset)
+                                    .firstOrNull()?.item?.toIntOrNull()
+                                val entity = idx?.let { entities.getOrNull(it) } ?: return@ClickableText
+                                when (entity.type) {
+                                    DetectedEntityType.URL -> pendingExternalUrl = entity.normalizedTarget
+                                    DetectedEntityType.PHONE -> {
+                                        try {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_DIAL, Uri.parse(entity.normalizedTarget))
+                                            )
+                                        } catch (_: Exception) {}
+                                    }
+                                    DetectedEntityType.EMAIL -> {
+                                        try {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_SENDTO, Uri.parse(entity.normalizedTarget))
+                                            )
+                                        } catch (_: Exception) {}
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    pendingExternalUrl?.let { targetUrl ->
+                        val host = remember(targetUrl) { MessageLinkExtractor.extractHostForDisplay(targetUrl) }
+                        AlertDialog(
+                            onDismissRequest = { pendingExternalUrl = null },
+                            title = { Text("Open external link?") },
+                            text = {
+                                Text(
+                                    "You are about to open:\n$targetUrl\n\n" +
+                                        "Domain: $host\n\n" +
+                                        "Make sure you trust this sender before signing in or entering OTPs."
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    pendingExternalUrl = null
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Could not open link", Toast.LENGTH_SHORT).show()
+                                    }
+                                }) { Text("Open") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { pendingExternalUrl = null }) { Text("Cancel") }
+                            }
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Timestamp & delivery status
+                // Timestamp & delivery status ticks
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.End)
@@ -246,20 +345,30 @@ fun MessageBubble(
                             color = textColor.copy(alpha = 0.7f)
                         )
                     }
-                    if (isOutbound && message.deliveryStatus == SmsDeliveryStatus.SENDING) {
-                        Text(
-                            text = "Sending… • ",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.sp,
-                            color = textColor.copy(alpha = 0.8f)
-                        )
-                    }
                     Text(
                         text = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(message.date)),
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 11.sp,
                         color = textColor.copy(alpha = 0.7f)
                     )
+                    if (isOutbound) {
+                        val statusBadge = when (message.deliveryStatus) {
+                            SmsDeliveryStatus.SENDING -> " • Sending…"
+                            SmsDeliveryStatus.SENT -> " ✓"
+                            SmsDeliveryStatus.DELIVERED -> " ✓✓"
+                            SmsDeliveryStatus.FAILED -> " !"
+                            SmsDeliveryStatus.NONE -> ""
+                        }
+                        if (statusBadge.isNotEmpty()) {
+                            Text(
+                                text = statusBadge,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textColor.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
                 }
             }
         }

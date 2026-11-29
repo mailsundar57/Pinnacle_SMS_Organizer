@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.ContactsContract
+import android.provider.Telephony
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -284,6 +285,21 @@ class ComposeSmsActivity : ComponentActivity() {
                 lifecycleScope.launch { repo.refresh() }
             }
             Toast.makeText(this, "SMS queued for sending.", Toast.LENGTH_SHORT).show()
+            if (recipients.size == 1) {
+                try {
+                    val target = recipients.first()
+                    val threadId = Telephony.Threads.getOrCreateThreadId(this, target)
+                    startActivity(
+                        Intent(this, com.pinnacle.smsorganizer.MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            putExtra(com.pinnacle.smsorganizer.MainActivity.EXTRA_THREAD_ID, threadId)
+                            putExtra(com.pinnacle.smsorganizer.MainActivity.EXTRA_ADDRESS, target)
+                        }
+                    )
+                } catch (_: Exception) {
+                    // Fallback: just close compose screen
+                }
+            }
             finish()
         } else {
             Toast.makeText(this, firstError ?: "Failed to send SMS.", Toast.LENGTH_LONG).show()

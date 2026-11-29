@@ -1,6 +1,7 @@
 package com.pinnacle.smsorganizer.data.provider
 
 import android.app.role.RoleManager
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
@@ -53,7 +54,8 @@ open class SmsProviderReader(private val context: Context?) {
             Telephony.Sms.DATE,
             Telephony.Sms.BODY,
             Telephony.Sms.READ,
-            Telephony.Sms.TYPE
+            Telephony.Sms.TYPE,
+            Telephony.Sms.STATUS
         )
 
         val sortOrder = "${Telephony.Sms.DATE} DESC"
@@ -75,6 +77,7 @@ open class SmsProviderReader(private val context: Context?) {
                 val bodyIdx = it.getColumnIndex(Telephony.Sms.BODY)
                 val readIdx = it.getColumnIndex(Telephony.Sms.READ)
                 val typeIdx = it.getColumnIndex(Telephony.Sms.TYPE)
+                val statusIdx = it.getColumnIndex(Telephony.Sms.STATUS)
 
                 while (it.moveToNext()) {
                     val id = if (idIdx != -1) it.getLong(idIdx) else 0L
@@ -84,8 +87,9 @@ open class SmsProviderReader(private val context: Context?) {
                     val body = if (bodyIdx != -1) it.getString(bodyIdx) ?: "" else ""
                     val read = if (readIdx != -1) it.getInt(readIdx) == 1 else true
                     val type = if (typeIdx != -1) it.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
+                    val status = if (statusIdx != -1) it.getInt(statusIdx) else Telephony.Sms.STATUS_NONE
                     val isFromMe = isOutboundType(type)
-                    val deliveryStatus = mapDeliveryStatus(type)
+                    val deliveryStatus = mapDeliveryStatus(type, status)
 
                     messages.add(
                         RawSms(
@@ -101,7 +105,7 @@ open class SmsProviderReader(private val context: Context?) {
                     )
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Guard against SecurityException or cursor query failures
         }
 
@@ -122,7 +126,8 @@ open class SmsProviderReader(private val context: Context?) {
             Telephony.Sms.DATE,
             Telephony.Sms.BODY,
             Telephony.Sms.READ,
-            Telephony.Sms.TYPE
+            Telephony.Sms.TYPE,
+            Telephony.Sms.STATUS
         )
 
         val selection = "${Telephony.Sms.THREAD_ID} = ?"
@@ -146,6 +151,7 @@ open class SmsProviderReader(private val context: Context?) {
                 val bodyIdx = it.getColumnIndex(Telephony.Sms.BODY)
                 val readIdx = it.getColumnIndex(Telephony.Sms.READ)
                 val typeIdx = it.getColumnIndex(Telephony.Sms.TYPE)
+                val statusIdx = it.getColumnIndex(Telephony.Sms.STATUS)
 
                 while (it.moveToNext()) {
                     val id = if (idIdx != -1) it.getLong(idIdx) else 0L
@@ -155,8 +161,9 @@ open class SmsProviderReader(private val context: Context?) {
                     val body = if (bodyIdx != -1) it.getString(bodyIdx) ?: "" else ""
                     val read = if (readIdx != -1) it.getInt(readIdx) == 1 else true
                     val type = if (typeIdx != -1) it.getInt(typeIdx) else Telephony.Sms.MESSAGE_TYPE_INBOX
+                    val status = if (statusIdx != -1) it.getInt(statusIdx) else Telephony.Sms.STATUS_NONE
                     val isFromMe = isOutboundType(type)
-                    val deliveryStatus = mapDeliveryStatus(type)
+                    val deliveryStatus = mapDeliveryStatus(type, status)
 
                     messages.add(
                         RawSms(
@@ -172,17 +179,13 @@ open class SmsProviderReader(private val context: Context?) {
                     )
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // Guard against SecurityException
         }
 
         return messages
     }
 
-    /**
-     * Attempts to update read state in the Android system Telephony SMS provider.
-     * Returns true if successfully updated, or false if not permitted (non-default SMS app).
-     */
     open fun markAsReadInSystem(threadId: Long, isRead: Boolean): Boolean {
         val ctx = context ?: return false
         if (!isDefaultSmsApp()) {
@@ -202,7 +205,7 @@ open class SmsProviderReader(private val context: Context?) {
                 selectionArgs
             )
             rows > 0
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -211,7 +214,7 @@ open class SmsProviderReader(private val context: Context?) {
         val ctx = context ?: return false
         if (!isDefaultSmsApp() || messageId <= 0L) return false
         return try {
-            val uri = android.content.ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId)
+            val uri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, messageId)
             ctx.contentResolver.delete(uri, null, null) > 0
         } catch (_: Exception) {
             false
@@ -240,8 +243,12 @@ open class SmsProviderReader(private val context: Context?) {
                 type == Telephony.Sms.MESSAGE_TYPE_QUEUED ||
                 type == Telephony.Sms.MESSAGE_TYPE_FAILED
 
-        fun mapDeliveryStatus(type: Int): SmsDeliveryStatus = when (type) {
-            Telephony.Sms.MESSAGE_TYPE_SENT -> SmsDeliveryStatus.SENT
+        fun mapDeliveryStatus(
+            type: Int,
+            status: Int = Telephony.Sms.STATUS_NONE
+        ): SmsDeliveryStatus = when (type) {
+            Telephony.Sms.MESSAGE_TYPE_SENT ->
+                if (status == Telephony.Sms.STATUS_COMPLETE) SmsDeliveryStatus.DELIVERED else SmsDeliveryStatus.SENT
             Telephony.Sms.MESSAGE_TYPE_OUTBOX,
             Telephony.Sms.MESSAGE_TYPE_QUEUED -> SmsDeliveryStatus.SENDING
             Telephony.Sms.MESSAGE_TYPE_FAILED -> SmsDeliveryStatus.FAILED

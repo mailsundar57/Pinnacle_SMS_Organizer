@@ -120,7 +120,8 @@ open class SmsSender(private val context: Context?) {
     open fun sendSms(
         phoneNumber: String,
         text: String,
-        existingMessageId: Long? = null
+        existingMessageId: Long? = null,
+        subscriptionId: Int? = null
     ): SmsSendResult {
         val ctx = context ?: return SmsSendResult.Error("Context unavailable.")
         val recipient = phoneNumber.trim()
@@ -142,11 +143,18 @@ open class SmsSender(private val context: Context?) {
         }
 
         return try {
-            val smsManager: SmsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val baseSmsManager: SmsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 ctx.applicationContext.getSystemService(SmsManager::class.java)
             } else {
                 @Suppress("DEPRECATION")
                 SmsManager.getDefault()
+            }
+            val smsManager: SmsManager = if (subscriptionId != null && subscriptionId > 0 &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ) {
+                baseSmsManager.createForSubscriptionId(subscriptionId)
+            } else {
+                baseSmsManager
             }
 
             val now = System.currentTimeMillis()
@@ -203,15 +211,39 @@ open class SmsSender(private val context: Context?) {
                 )
             }
 
+            fun createDeliveryPendingIntent(partIndex: Int): PendingIntent {
+                val deliveredIntent = Intent(ctx, SmsSendResultReceiver::class.java).apply {
+                    action = SmsSendResultReceiver.ACTION_DELIVERED
+                    data = messageUri
+                }
+                return PendingIntent.getBroadcast(
+                    ctx,
+                    baseRequestCode + 1000 + partIndex,
+                    deliveredIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
+
             if (totalParts == 1) {
-                smsManager.sendTextMessage(recipient, null, body, createPartPendingIntent(0), null)
+                smsManager.sendTextMessage(
+                    recipient,
+                    null,
+                    body,
+                    createPartPendingIntent(0),
+                    createDeliveryPendingIntent(0)
+                )
             } else {
                 val sentIntents = ArrayList<PendingIntent>(totalParts).apply {
                     for (i in 0 until totalParts) {
                         add(createPartPendingIntent(i))
                     }
                 }
-                smsManager.sendMultipartTextMessage(recipient, null, parts, sentIntents, null)
+                val deliveryIntents = ArrayList<PendingIntent>(totalParts).apply {
+                    for (i in 0 until totalParts) {
+                        add(createDeliveryPendingIntent(i))
+                    }
+                }
+                smsManager.sendMultipartTextMessage(recipient, null, parts, sentIntents, deliveryIntents)
             }
 
             SmsSendResult.Queued(messageUri)

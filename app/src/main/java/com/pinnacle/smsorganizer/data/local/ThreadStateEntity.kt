@@ -9,5 +9,7 @@ data class ThreadStateEntity(
     val threadId: Long,
     val isReadOverride: Boolean? = null,
     val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
+    val draftText: String? = null,
     val updatedAt: Long = System.currentTimeMillis()
 )

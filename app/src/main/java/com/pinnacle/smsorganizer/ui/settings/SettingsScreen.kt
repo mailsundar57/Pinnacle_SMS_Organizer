@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Lock
@@ -68,6 +69,9 @@ fun SettingsScreen(
     val settings by preferences.settings.collectAsState()
     var showThemeDialog by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
+    var showBlockedDialog by remember { mutableStateOf(false) }
+    val blockedSenders by (app?.repository?.observeBlockedSenders()
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())).collectAsState(initial = emptyList())
     var contactsGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -180,6 +184,20 @@ fun SettingsScreen(
                 }
             )
 
+            ListItem(
+                headlineContent = { Text("Blocked senders") },
+                supportingContent = {
+                    Text(
+                        if (blockedSenders.isEmpty()) "No blocked senders"
+                        else "${blockedSenders.size} blocked sender(s) — tap to manage"
+                    )
+                },
+                leadingContent = {
+                    Icon(Icons.Default.Block, contentDescription = null)
+                },
+                modifier = Modifier.clickable { showBlockedDialog = true }
+            )
+
             HorizontalDivider()
 
             SectionHeader("About & Diagnostics")
@@ -263,6 +281,48 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showDiagnosticsDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showBlockedDialog) {
+        AlertDialog(
+            onDismissRequest = { showBlockedDialog = false },
+            title = { Text("Blocked senders") },
+            text = {
+                if (blockedSenders.isEmpty()) {
+                    Text("You haven't blocked any senders yet.")
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        blockedSenders.forEach { blocked ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = blocked.displayAddress,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    app?.let {
+                                        scope.launch { it.repository.unblockSender(blocked.displayAddress) }
+                                    }
+                                }) {
+                                    Text("Unblock")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBlockedDialog = false }) { Text("Close") }
             }
         )
     }

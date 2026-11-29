@@ -21,6 +21,7 @@ data class InboxUiState(
     val hasSmsPermission: Boolean = false,
     val isDefaultSmsApp: Boolean = false,
     val isDemoMode: Boolean = false,
+    val showArchived: Boolean = false,
     val selectedCategory: SmsCategory? = null, // null for "All"
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
@@ -37,23 +38,30 @@ class InboxViewModel(
     private val _selectedCategory = MutableStateFlow<SmsCategory?>(null)
     private val _searchQuery = MutableStateFlow("")
     private val _isSearchActive = MutableStateFlow(false)
+    private val _showArchived = MutableStateFlow(false)
     private val _senderForOverride = MutableStateFlow<Pair<String, SmsCategory>?>(null)
 
-    // Base all-conversations flow to compute unread counts across all tabs
-    private val allConversationsFlow = repository.getConversations(categoryFilter = null, searchQuery = null)
+    // Base all-conversations flow (including archived so we can toggle smoothly without re-querying)
+    private val allConversationsFlow = repository.getConversations(
+        categoryFilter = null,
+        searchQuery = null,
+        includeArchived = true
+    )
 
     private data class RepoData(
         val allConversations: List<SmsConversation>,
         val otps: List<SmsMessage>,
-        val isDemo: Boolean
+        val isDemo: Boolean,
+        val showArchived: Boolean
     )
 
     private val repoDataFlow = combine(
         allConversationsFlow,
         repository.getOtps(),
-        repository.isDemoModeEnabled()
-    ) { allConv, otps, isDemo ->
-        RepoData(allConv, otps, isDemo)
+        repository.isDemoModeEnabled(),
+        _showArchived
+    ) { allConv, otps, isDemo, showArch ->
+        RepoData(allConv, otps, isDemo, showArch)
     }
 
     val uiState: StateFlow<InboxUiState> = combine(
@@ -65,21 +73,26 @@ class InboxViewModel(
     ) { selectedCat, query, isSearch, overridePair, repoData ->
         val hasPerm = repository.hasSmsPermission()
         val isDefault = repository.isDefaultSmsApp()
-        val allConversations = repoData.allConversations
+        val visiblePool = if (repoData.showArchived) {
+            repoData.allConversations.filter { it.isArchived }
+        } else {
+            repoData.allConversations.filterNot { it.isArchived }
+        }
         val otps = repoData.otps
         val isDemo = repoData.isDemo
 
-        // Unread counts per category
+        // Unread counts per category (for active inbox)
+        val activePool = repoData.allConversations.filterNot { it.isArchived }
         val unreadCounts = mutableMapOf<SmsCategory?, Int>()
-        unreadCounts[null] = allConversations.sumOf { it.unreadCount }
+        unreadCounts[null] = activePool.sumOf { it.unreadCount }
         SmsCategory.entries.forEach { cat ->
-            unreadCounts[cat] = allConversations
+            unreadCounts[cat] = activePool
                 .filter { it.category == cat }
                 .sumOf { it.unreadCount }
         }
 
         // Filter conversations for the current tab & full-thread search
-        val filtered = allConversations.filter { conv ->
+        val filtered = visiblePool.filter { conv ->
             val matchesCategory = (selectedCat == null || conv.category == selectedCat)
             val matchesSearch = conv.matchesSearchQuery(query)
             matchesCategory && matchesSearch
@@ -90,6 +103,7 @@ class InboxViewModel(
             hasSmsPermission = hasPerm,
             isDefaultSmsApp = isDefault,
             isDemoMode = isDemo,
+            showArchived = repoData.showArchived,
             selectedCategory = selectedCat,
             searchQuery = query,
             isSearchActive = isSearch,
@@ -140,6 +154,32 @@ class InboxViewModel(
     fun togglePin(threadId: Long, isPinned: Boolean) {
         viewModelScope.launch {
             repository.togglePinConversation(threadId, !isPinned)
+        }
+    }
+
+    fun toggleShowArchived() {
+        _showArchived.value = !_showArchived.value
+    }
+
+    fun setArchived(threadId: Long, archived: Boolean) {
+        viewModelScope.launch {
+            repository.setConversationArchived(threadId, archived)
+        }
+    }
+
+    fun markAllVisibleRead() {
+        val unreadThreadIds = uiState.value.conversations
+            .filter { !it.isRead }
+            .map { it.threadId }
+        if (unreadThreadIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.markAllRead(unreadThreadIds)
+        }
+    }
+
+    fun blockSender(address: String) {
+        viewModelScope.launch {
+            repository.blockSender(address)
         }
     }
 
