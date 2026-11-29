@@ -106,6 +106,7 @@ fun ConversationScreen(
     var messagePendingDelete by remember { mutableStateOf<SmsMessage?>(null) }
     var showDeleteThreadDialog by remember { mutableStateOf(false) }
     var showBlockDialog by remember { mutableStateOf(false) }
+    var visibleMessageLimit by remember(state.threadId) { mutableStateOf(100) }
 
     // Track active thread & clear any pending notifications for this thread
     DisposableEffect(state.threadId) {
@@ -337,18 +338,38 @@ fun ConversationScreen(
                 }
 
                 else -> {
+                    val allMessages = state.messages
+                    val hasOlder = allMessages.size > visibleMessageLimit
+                    val visibleMessages = if (hasOlder) {
+                        allMessages.takeLast(visibleMessageLimit)
+                    } else {
+                        allMessages
+                    }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        val messages = state.messages
+                        if (hasOlder) {
+                            item(key = "load_older_header") {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp)
+                                ) {
+                                    TextButton(onClick = { visibleMessageLimit += 100 }) {
+                                        Text("Load older messages (${allMessages.size - visibleMessages.size} more)")
+                                    }
+                                }
+                            }
+                        }
                         items(
-                            count = messages.size,
-                            key = { idx -> messages[idx].id }
+                            count = visibleMessages.size,
+                            key = { idx -> visibleMessages[idx].id }
                         ) { idx ->
-                            val message = messages[idx]
+                            val message = visibleMessages[idx]
                             val showDateHeader = idx == 0 ||
-                                DateHeaderFormatter.dayBucketKey(messages[idx - 1].date) !=
+                                DateHeaderFormatter.dayBucketKey(visibleMessages[idx - 1].date) !=
                                 DateHeaderFormatter.dayBucketKey(message.date)
 
                             if (showDateHeader) {

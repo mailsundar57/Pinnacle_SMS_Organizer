@@ -4,6 +4,8 @@ import com.pinnacle.smsorganizer.data.local.BlockedSenderDao
 import com.pinnacle.smsorganizer.data.local.BlockedSenderEntity
 import com.pinnacle.smsorganizer.data.local.CategoryOverrideDao
 import com.pinnacle.smsorganizer.data.local.CategoryOverrideEntity
+import com.pinnacle.smsorganizer.data.local.MessageClassificationDao
+import com.pinnacle.smsorganizer.data.local.MessageClassificationEntity
 import com.pinnacle.smsorganizer.data.local.ThreadStateDao
 import com.pinnacle.smsorganizer.data.local.ThreadStateEntity
 import com.pinnacle.smsorganizer.data.model.SmsCategory
@@ -38,6 +40,7 @@ class SmsRepositoryImpl(
     private val mmsProviderReader: MmsProviderReader = MmsProviderReader(null),
     private val blockedSenderDao: BlockedSenderDao? = null,
     private val blockedNumberHelper: BlockedNumberHelper = BlockedNumberHelper(null),
+    private val messageClassificationDao: MessageClassificationDao? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : SmsRepository {
 
@@ -87,7 +90,7 @@ class SmsRepositoryImpl(
         refreshTrigger.value = System.nanoTime()
     }
 
-    private fun getCachedOrLoadMessages(refreshVersion: Long, isDemo: Boolean): List<SmsMessage> {
+    private suspend fun getCachedOrLoadMessages(refreshVersion: Long, isDemo: Boolean): List<SmsMessage> {
         val hasPerm = smsProviderReader.hasReadSmsPermission()
         val key = CacheKey(refreshVersion, isDemo, hasPerm)
         synchronized(cacheLock) {
@@ -98,7 +101,7 @@ class SmsRepositoryImpl(
         val loaded = when {
             isDemo -> SampleDataProvider.getSampleMessages()
             !hasPerm -> emptyList()
-            else -> fetchRealMessages()
+            else -> fetchRealMessagesIncremental()
         }
         synchronized(cacheLock) {
             cachedKey = key
@@ -222,7 +225,7 @@ class SmsRepositoryImpl(
             threadStateDao.observeAllThreadStates(),
             demoModeFlow,
             refreshTrigger
-        ) { overrides, threadStates, isDemo, _ ->
+        ) { overrides, threadStates, isDemo, refreshVersion ->
             val overrideMap = overrides.associate {
                 PhoneNumberNormalizer.canonicalKey(it.senderAddress) to SmsCategory.fromString(it.category)
             }
@@ -231,7 +234,14 @@ class SmsRepositoryImpl(
             val messages = when {
                 isDemo -> SampleDataProvider.getSampleThreadConversation(threadId)
                 !hasSmsPermission() -> emptyList()
-                else -> fetchRealThreadMessages(threadId, overrideMap)
+                else -> {
+                    // Serve from warm in-memory classified cache to avoid redundant per-thread SQLite queries
+                    val warmMessages = synchronized(cacheLock) {
+                        if (cachedKey == CacheKey(refreshVersion, false, true)) cachedMessages else null
+                    }
+                    warmMessages?.filter { it.threadId == threadId }
+                        ?: fetchRealThreadMessages(threadId, overrideMap)
+                }
             }
 
             val overrideRead = threadState?.isReadOverride
@@ -437,6 +447,7 @@ class SmsRepositoryImpl(
         return withContext(ioDispatcher) {
             val deleted = smsProviderReader.deleteMessage(messageId)
             if (deleted) {
+                messageClassificationDao?.deleteById(messageId)
                 refresh()
             }
             deleted
@@ -454,7 +465,12 @@ class SmsRepositoryImpl(
         }
     }
 
-    private fun fetchRealMessages(): List<SmsMessage> {
+    private suspend fun fetchRealMessagesIncremental(): List<SmsMessage> {
+        val persistedMap = messageClassificationDao?.getAll()
+            ?.associateBy { it.messageId }
+            ?: emptyMap()
+        val newlyClassified = mutableListOf<MessageClassificationEntity>()
+
         val rawSmsList = smsProviderReader.queryAllMessages()
         val smsMessages = rawSmsList.map { raw ->
             val contactInfo = if (SmsClassifier.isPhoneNumber(raw.address)) {
@@ -463,14 +479,38 @@ class SmsRepositoryImpl(
                 null
             }
 
-            val category = SmsClassifier.classify(
-                body = raw.body,
-                address = raw.address,
-                timestamp = raw.date,
-                userOverrideCategory = null
-            )
-            val otpInfo = OtpExtractor.extractOtp(raw.body, raw.address, raw.date)
-            val txInfo = TransactionExtractor.extractTransaction(raw.body)
+            val bodyHash = raw.body.hashCode()
+            val cachedEntry = persistedMap[raw.id]
+            val category = if (cachedEntry != null && cachedEntry.bodyHash == bodyHash) {
+                SmsCategory.fromString(cachedEntry.category)
+            } else {
+                val computed = SmsClassifier.classify(
+                    body = raw.body,
+                    address = raw.address,
+                    timestamp = raw.date,
+                    userOverrideCategory = null
+                )
+                newlyClassified.add(
+                    MessageClassificationEntity(
+                        messageId = raw.id,
+                        category = computed.name,
+                        bodyHash = bodyHash
+                    )
+                )
+                computed
+            }
+
+            // Only run regex OTP/Transaction extractors for messages classified in those categories
+            val otpInfo = if (category == SmsCategory.OTPS) {
+                OtpExtractor.extractOtp(raw.body, raw.address, raw.date)
+            } else {
+                null
+            }
+            val txInfo = if (category == SmsCategory.TRANSACTIONS) {
+                TransactionExtractor.extractTransaction(raw.body)
+            } else {
+                null
+            }
 
             SmsMessage(
                 id = raw.id,
@@ -487,6 +527,12 @@ class SmsRepositoryImpl(
                 otpInfo = otpInfo,
                 transactionInfo = txInfo
             )
+        }
+
+        if (newlyClassified.isNotEmpty() && messageClassificationDao != null) {
+            newlyClassified.chunked(500).forEach { chunk ->
+                messageClassificationDao.upsertAll(chunk)
+            }
         }
 
         val mmsMessages = mmsProviderReader.queryAllMms().map { rawMms ->

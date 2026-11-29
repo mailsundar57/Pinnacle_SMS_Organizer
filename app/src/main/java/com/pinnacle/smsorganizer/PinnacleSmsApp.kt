@@ -62,7 +62,8 @@ class PinnacleSmsApp : Application() {
             smsSender = smsSender,
             mmsProviderReader = mmsProviderReader,
             blockedSenderDao = database.blockedSenderDao(),
-            blockedNumberHelper = blockedNumberHelper
+            blockedNumberHelper = blockedNumberHelper,
+            messageClassificationDao = database.messageClassificationDao()
         )
 
         SmsNotificationManager.ensureChannels(this)

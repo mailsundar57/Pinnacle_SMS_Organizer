@@ -4,6 +4,8 @@ import com.pinnacle.smsorganizer.data.local.BlockedSenderDao
 import com.pinnacle.smsorganizer.data.local.BlockedSenderEntity
 import com.pinnacle.smsorganizer.data.local.CategoryOverrideDao
 import com.pinnacle.smsorganizer.data.local.CategoryOverrideEntity
+import com.pinnacle.smsorganizer.data.local.MessageClassificationDao
+import com.pinnacle.smsorganizer.data.local.MessageClassificationEntity
 import com.pinnacle.smsorganizer.data.local.ThreadStateDao
 import com.pinnacle.smsorganizer.data.local.ThreadStateEntity
 import com.pinnacle.smsorganizer.data.model.MmsAttachment
@@ -99,6 +101,8 @@ class FakeSmsProviderReader(
 
     var queryAllCount: Int = 0
         private set
+    var queryThreadCount: Int = 0
+        private set
 
     override fun hasReadSmsPermission(): Boolean = hasPerm
     override fun isDefaultSmsApp(): Boolean = isDefault
@@ -106,8 +110,10 @@ class FakeSmsProviderReader(
         queryAllCount += 1
         return if (hasPerm) rawMessages else emptyList()
     }
-    override fun queryMessagesForThread(threadId: Long): List<RawSms> =
-        if (hasPerm) rawMessages.filter { it.threadId == threadId } else emptyList()
+    override fun queryMessagesForThread(threadId: Long): List<RawSms> {
+        queryThreadCount += 1
+        return if (hasPerm) rawMessages.filter { it.threadId == threadId } else emptyList()
+    }
 
     override fun markAsReadInSystem(threadId: Long, isRead: Boolean): Boolean {
         if (!isDefault) return false
@@ -153,6 +159,24 @@ class FakeBlockedSenderDao : BlockedSenderDao {
     }
     override suspend fun unblock(canonicalKey: String) {
         blocked.value = blocked.value.filterNot { it.canonicalKey == canonicalKey }
+    }
+}
+
+class FakeMessageClassificationDao : MessageClassificationDao {
+    private val map = mutableMapOf<Long, MessageClassificationEntity>()
+    var upsertCallCount: Int = 0
+        private set
+
+    override suspend fun getAll(): List<MessageClassificationEntity> = map.values.toList()
+    override suspend fun upsertAll(entries: List<MessageClassificationEntity>) {
+        upsertCallCount += 1
+        entries.forEach { map[it.messageId] = it }
+    }
+    override suspend fun deleteById(messageId: Long) {
+        map.remove(messageId)
+    }
+    override suspend fun clearAll() {
+        map.clear()
     }
 }
 
@@ -206,6 +230,7 @@ class SmsRepositoryTest {
     private lateinit var categoryOverrideDao: FakeCategoryOverrideDao
     private lateinit var threadStateDao: FakeThreadStateDao
     private lateinit var blockedSenderDao: FakeBlockedSenderDao
+    private lateinit var classificationDao: FakeMessageClassificationDao
     private lateinit var fakeSmsReader: FakeSmsProviderReader
     private lateinit var fakeMmsReader: FakeMmsProviderReader
     private lateinit var fakeContactReader: FakeContactReader
@@ -217,6 +242,7 @@ class SmsRepositoryTest {
         categoryOverrideDao = FakeCategoryOverrideDao()
         threadStateDao = FakeThreadStateDao()
         blockedSenderDao = FakeBlockedSenderDao()
+        classificationDao = FakeMessageClassificationDao()
         fakeSmsReader = FakeSmsProviderReader()
         fakeMmsReader = FakeMmsProviderReader()
         fakeContactReader = FakeContactReader()
@@ -230,6 +256,7 @@ class SmsRepositoryTest {
             smsSender = fakeSmsSender,
             mmsProviderReader = fakeMmsReader,
             blockedSenderDao = blockedSenderDao,
+            messageClassificationDao = classificationDao,
             ioDispatcher = testDispatcher
         )
     }
@@ -649,5 +676,30 @@ class SmsRepositoryTest {
         repository.markAllRead(listOf(11L, 12L))
         val allAfterRead = repository.getConversations().first()
         assertTrue(allAfterRead.all { it.isRead && it.unreadCount == 0 })
+    }
+
+    @Test
+    fun testPersistentClassificationCache_SkipsReclassificationAndServesThreadFromWarmCache() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setMessages(
+            listOf(
+                RawSms(1, 50, "HDFCBK", now - 2000, "Rs. 500 debited from A/C XX1234", true, false),
+                RawSms(2, 50, "HDFCBK", now - 1000, "Rs. 700 debited from A/C XX1234", true, false)
+            )
+        )
+
+        // First load classifies and persists both entries
+        repository.getConversations().first()
+        assertEquals(1, classificationDao.upsertCallCount)
+
+        // Opening thread 50 reuses warm in-memory cache (0 per-thread SQLite queries!)
+        val threadMsgs = repository.getMessagesForThread(50L).first()
+        assertEquals(2, threadMsgs.size)
+        assertEquals(0, fakeSmsReader.queryThreadCount)
+
+        // Refresh with no new messages: Room cache hits for all messages, so 0 new upserts!
+        repository.refresh()
+        repository.getConversations().first()
+        assertEquals(1, classificationDao.upsertCallCount)
     }
 }
