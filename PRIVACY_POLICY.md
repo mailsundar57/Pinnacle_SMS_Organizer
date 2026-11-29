@@ -10,7 +10,7 @@ Pinnacle SMS Organizer organizes SMS messages on your Android device. This polic
 
 When you select Pinnacle as the default SMS app and grant the requested permissions, the app accesses SMS message addresses, message text, timestamps, read state, and message type through Android's SMS provider and SMS delivery APIs. It uses this information to show conversations, classify messages on-device, extract OTP and transaction details for display, send messages you compose, and show incoming-message notifications.
 
-The app does not request contact access. Contact-name lookup is therefore unavailable unless a future version separately explains and requests that permission.
+Contacts access (`READ_CONTACTS`) is strictly optional and is never requested automatically during SMS onboarding. If you explicitly opt in (from Settings or New Message), contact names and thumbnail photos are read strictly on-device to display friendly sender names and recipient autocomplete suggestions and are never transmitted off your phone.
 
 ## On-device processing and sharing
 

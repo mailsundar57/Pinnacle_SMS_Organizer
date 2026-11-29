@@ -12,6 +12,7 @@ data class SmsMessage(
     val threadId: Long,
     val address: String,
     val senderName: String? = null,
+    val senderPhotoUri: String? = null,
     val body: String,
     val date: Long,
     val isRead: Boolean = true,

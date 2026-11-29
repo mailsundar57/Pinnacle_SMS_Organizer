@@ -12,6 +12,7 @@ import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
 import com.pinnacle.smsorganizer.data.provider.SmsSendResult
 import com.pinnacle.smsorganizer.data.provider.SmsSender
 import com.pinnacle.smsorganizer.domain.classifier.OtpExtractor
+import com.pinnacle.smsorganizer.domain.classifier.PhoneNumberNormalizer
 import com.pinnacle.smsorganizer.domain.classifier.SmsClassifier
 import com.pinnacle.smsorganizer.domain.classifier.TransactionExtractor
 import kotlinx.coroutines.CoroutineDispatcher
@@ -71,6 +72,7 @@ class SmsRepositoryImpl(
     }
 
     override suspend fun refresh() {
+        contactReader.clearCache()
         synchronized(cacheLock) {
             cachedKey = null
         }
@@ -99,7 +101,9 @@ class SmsRepositoryImpl(
 
     override fun observeCategoryOverrides(): Flow<Map<String, SmsCategory>> {
         return categoryOverrideDao.observeAllOverrides().map { entities ->
-            entities.associate { it.senderAddress.uppercase() to SmsCategory.fromString(it.category) }
+            entities.associate {
+                PhoneNumberNormalizer.canonicalKey(it.senderAddress) to SmsCategory.fromString(it.category)
+            }
         }
     }
 
@@ -114,7 +118,7 @@ class SmsRepositoryImpl(
             refreshTrigger
         ) { overrides, threadStates, isDemo, refreshVersion ->
             val overrideMap = overrides.associate {
-                it.senderAddress.trim().uppercase() to SmsCategory.fromString(it.category)
+                PhoneNumberNormalizer.canonicalKey(it.senderAddress) to SmsCategory.fromString(it.category)
             }
             val threadStateMap = threadStates.associateBy { it.threadId }
 
@@ -145,7 +149,7 @@ class SmsRepositoryImpl(
                 val isRead = unreadCount == 0
                 val isPinned = threadState?.isPinned ?: false
 
-                val overrideCategory = overrideMap[latest.address.trim().uppercase()]
+                val overrideCategory = overrideMap[PhoneNumberNormalizer.canonicalKey(latest.address)]
                 // Bug 0.7 fix: Stable conversation category instead of flipping on every single message
                 val finalCategory = SmsClassifier.classifyConversation(
                     messagesDescending = effectiveMessages,
@@ -157,6 +161,7 @@ class SmsRepositoryImpl(
                     threadId = threadId,
                     address = latest.address,
                     senderName = latest.senderName,
+                    senderPhotoUri = latest.senderPhotoUri,
                     latestMessage = latest.copy(category = finalCategory, isRead = effectiveMessages.first().isRead),
                     messageCount = messages.size,
                     unreadCount = unreadCount,
@@ -198,7 +203,7 @@ class SmsRepositoryImpl(
             refreshTrigger
         ) { overrides, threadStates, isDemo, _ ->
             val overrideMap = overrides.associate {
-                it.senderAddress.trim().uppercase() to SmsCategory.fromString(it.category)
+                PhoneNumberNormalizer.canonicalKey(it.senderAddress) to SmsCategory.fromString(it.category)
             }
             val threadState = threadStates.firstOrNull { it.threadId == threadId }
 
@@ -212,7 +217,7 @@ class SmsRepositoryImpl(
             val overrideAt = threadState?.updatedAt ?: 0L
 
             messages.map { msg ->
-                val override = overrideMap[msg.address.trim().uppercase()]
+                val override = overrideMap[PhoneNumberNormalizer.canonicalKey(msg.address)]
                 val cat = override ?: msg.category
                 val isRead = if (overrideRead != null && msg.date <= overrideAt) overrideRead else msg.isRead
                 msg.copy(category = cat, isRead = isRead)
@@ -235,7 +240,7 @@ class SmsRepositoryImpl(
         withContext(ioDispatcher) {
             categoryOverrideDao.setOverride(
                 CategoryOverrideEntity(
-                    senderAddress = senderAddress.trim(),
+                    senderAddress = PhoneNumberNormalizer.canonicalKey(senderAddress),
                     category = category.name
                 )
             )
@@ -244,7 +249,7 @@ class SmsRepositoryImpl(
 
     override suspend fun removeCategoryOverride(senderAddress: String) {
         withContext(ioDispatcher) {
-            categoryOverrideDao.removeOverride(senderAddress.trim())
+            categoryOverrideDao.removeOverride(PhoneNumberNormalizer.canonicalKey(senderAddress))
         }
     }
 
@@ -326,8 +331,8 @@ class SmsRepositoryImpl(
     private fun fetchRealMessages(): List<SmsMessage> {
         val rawList = smsProviderReader.queryAllMessages()
         return rawList.map { raw ->
-            val senderName = if (SmsClassifier.isPhoneNumber(raw.address)) {
-                contactReader.getContactName(raw.address)
+            val contactInfo = if (SmsClassifier.isPhoneNumber(raw.address)) {
+                contactReader.getContactInfo(raw.address)
             } else {
                 null
             }
@@ -345,7 +350,8 @@ class SmsRepositoryImpl(
                 id = raw.id,
                 threadId = raw.threadId,
                 address = raw.address,
-                senderName = senderName,
+                senderName = contactInfo?.displayName,
+                senderPhotoUri = contactInfo?.photoUri,
                 body = raw.body,
                 date = raw.date,
                 isRead = raw.isRead,
@@ -364,13 +370,13 @@ class SmsRepositoryImpl(
     ): List<SmsMessage> {
         val rawList = smsProviderReader.queryMessagesForThread(threadId)
         return rawList.map { raw ->
-            val senderName = if (SmsClassifier.isPhoneNumber(raw.address)) {
-                contactReader.getContactName(raw.address)
+            val contactInfo = if (SmsClassifier.isPhoneNumber(raw.address)) {
+                contactReader.getContactInfo(raw.address)
             } else {
                 null
             }
 
-            val override = overrideMap[raw.address.trim().uppercase()]
+            val override = overrideMap[PhoneNumberNormalizer.canonicalKey(raw.address)]
             val category = SmsClassifier.classify(
                 body = raw.body,
                 address = raw.address,
@@ -384,7 +390,8 @@ class SmsRepositoryImpl(
                 id = raw.id,
                 threadId = raw.threadId,
                 address = raw.address,
-                senderName = senderName,
+                senderName = contactInfo?.displayName,
+                senderPhotoUri = contactInfo?.photoUri,
                 body = raw.body,
                 date = raw.date,
                 isRead = raw.isRead,

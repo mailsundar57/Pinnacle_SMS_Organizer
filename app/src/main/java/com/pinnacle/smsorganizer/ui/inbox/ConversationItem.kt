@@ -1,6 +1,9 @@
 package com.pinnacle.smsorganizer.ui.inbox
 
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,18 +30,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pinnacle.smsorganizer.data.model.SmsConversation
 import com.pinnacle.smsorganizer.ui.components.CategoryBadge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,10 +80,11 @@ fun ConversationItem(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Avatar with initials
+        // Avatar with contact photo or initials
         AvatarCircle(
             name = conversation.displayTitle,
-            category = conversation.category
+            category = conversation.category,
+            photoUri = conversation.senderPhotoUri
         )
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -219,8 +230,26 @@ fun ConversationItem(
 fun AvatarCircle(
     name: String,
     category: com.pinnacle.smsorganizer.data.model.SmsCategory,
+    photoUri: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val avatarBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoUri) {
+        value = if (photoUri.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(Uri.parse(photoUri))?.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+    }
+
     val initial = name.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
     val color = when (category) {
         com.pinnacle.smsorganizer.data.model.SmsCategory.PERSONAL -> Color(0xFF1E88E5)
@@ -237,12 +266,22 @@ fun AvatarCircle(
             .background(color.copy(alpha = 0.2f)),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = initial,
-            color = color,
-            fontWeight = FontWeight.Bold,
-            fontSize = 18.sp
-        )
+        val bmp = avatarBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(46.dp)
+            )
+        } else {
+            Text(
+                text = initial,
+                color = color,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        }
     }
 }
 

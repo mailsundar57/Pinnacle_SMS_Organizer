@@ -4,6 +4,7 @@ data class SmsConversation(
     val threadId: Long,
     val address: String,
     val senderName: String? = null,
+    val senderPhotoUri: String? = null,
     val latestMessage: SmsMessage,
     val messageCount: Int = 1,
     val unreadCount: Int = 0,

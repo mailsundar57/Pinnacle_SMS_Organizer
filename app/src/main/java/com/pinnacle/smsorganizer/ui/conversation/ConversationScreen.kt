@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.ContactsContract
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pinnacle.smsorganizer.data.model.SmsMessage
 import com.pinnacle.smsorganizer.data.receiver.ActiveConversationTracker
+import com.pinnacle.smsorganizer.domain.classifier.PhoneNumberNormalizer
 import com.pinnacle.smsorganizer.domain.classifier.SmsSegmentCalculator
 import com.pinnacle.smsorganizer.ui.components.CategoryBadge
 import com.pinnacle.smsorganizer.ui.components.CategoryOverrideDialog
@@ -154,6 +158,22 @@ fun ConversationScreen(
                     }
                 },
                 actions = {
+                    if (PhoneNumberNormalizer.isNumericAddress(state.address)) {
+                        IconButton(onClick = {
+                            val dialUri = Uri.fromParts(
+                                "tel",
+                                PhoneNumberNormalizer.normalizeForDialing(state.address),
+                                null
+                            )
+                            context.startActivity(Intent(Intent.ACTION_DIAL, dialUri))
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Phone,
+                                contentDescription = "Call"
+                            )
+                        }
+                    }
+
                     IconButton(onClick = viewModel::toggleReadStatus) {
                         Icon(
                             imageVector = Icons.Default.MarkEmailUnread,
@@ -169,6 +189,19 @@ fun ConversationScreen(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false }
                         ) {
+                            if (state.senderName == null && PhoneNumberNormalizer.isNumericAddress(state.address)) {
+                                DropdownMenuItem(
+                                    text = { Text("Add to Contacts") },
+                                    onClick = {
+                                        showMenu = false
+                                        val insertIntent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+                                            type = ContactsContract.RawContacts.CONTENT_TYPE
+                                            putExtra(ContactsContract.Intents.Insert.PHONE, state.address)
+                                        }
+                                        context.startActivity(insertIntent)
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(if (state.isRead) "Mark as Unread" else "Mark as Read") },
                                 onClick = {

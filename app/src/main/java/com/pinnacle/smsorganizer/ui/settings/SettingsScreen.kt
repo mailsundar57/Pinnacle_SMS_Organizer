@@ -1,5 +1,9 @@
 package com.pinnacle.smsorganizer.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -36,15 +41,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.pinnacle.smsorganizer.PinnacleSmsApp
 import com.pinnacle.smsorganizer.data.local.AppPreferences
 import com.pinnacle.smsorganizer.data.local.ThemeMode
 import com.pinnacle.smsorganizer.diagnostics.SmsHandlerDiagnostics
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,9 +63,27 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as? PinnacleSmsApp
+    val scope = rememberCoroutineScope()
     val settings by preferences.settings.collectAsState()
     var showThemeDialog by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
+    var contactsGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        contactsGranted = granted
+        if (granted) {
+            app?.let { scope.launch { it.repository.refresh() } }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -96,6 +123,42 @@ fun SettingsScreen(
                     Icon(Icons.Default.Palette, contentDescription = null)
                 },
                 modifier = Modifier.clickable { showThemeDialog = true }
+            )
+
+            HorizontalDivider()
+
+            SectionHeader("Contacts")
+            ListItem(
+                headlineContent = { Text("Contact names & photos") },
+                supportingContent = {
+                    Text(
+                        if (contactsGranted) {
+                            "Enabled — personal conversations show saved contact names and avatars on-device."
+                        } else {
+                            "Optional — tap to grant READ_CONTACTS for names, avatars, and recipient autocomplete."
+                        }
+                    )
+                },
+                leadingContent = {
+                    Icon(Icons.Default.Contacts, contentDescription = null)
+                },
+                trailingContent = {
+                    if (contactsGranted) {
+                        Text(
+                            text = "Enabled",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        TextButton(
+                            onClick = {
+                                contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            }
+                        ) {
+                            Text("Enable")
+                        }
+                    }
+                }
             )
 
             HorizontalDivider()

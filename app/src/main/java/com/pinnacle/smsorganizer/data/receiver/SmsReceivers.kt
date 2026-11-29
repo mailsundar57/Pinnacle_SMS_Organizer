@@ -119,6 +119,10 @@ class SmsReceiver : BroadcastReceiver() {
         val hideOnLockScreen = (context.applicationContext as? PinnacleSmsApp)
             ?.preferences?.settings?.value?.hideNotificationContentOnLockScreen ?: true
 
+        val contactName = (context.applicationContext as? PinnacleSmsApp)
+            ?.contactReader?.getContactName(address)
+        val displayTitle = contactName?.takeIf { it.isNotBlank() } ?: address.ifBlank { "New message" }
+
         val publicVersion = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_sms)
             .setContentTitle("New SMS message")
@@ -128,7 +132,7 @@ class SmsReceiver : BroadcastReceiver() {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_sms)
-            .setContentTitle(address.ifBlank { "New message" })
+            .setContentTitle(displayTitle)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(openApp)

@@ -30,6 +30,9 @@ class PinnacleSmsApp : Application() {
     lateinit var preferences: AppPreferences
         private set
 
+    lateinit var contactReader: ContactReader
+        private set
+
     lateinit var repository: SmsRepository
         private set
 
@@ -38,7 +41,7 @@ class PinnacleSmsApp : Application() {
         database = SmsDatabase.getInstance(this)
         preferences = AppPreferences(this)
         val smsProviderReader = SmsProviderReader(this)
-        val contactReader = ContactReader(this)
+        contactReader = ContactReader(this)
         val smsSender = SmsSender(this)
 
         repository = SmsRepositoryImpl(

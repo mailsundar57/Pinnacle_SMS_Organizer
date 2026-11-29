@@ -6,6 +6,7 @@ import com.pinnacle.smsorganizer.data.local.ThreadStateDao
 import com.pinnacle.smsorganizer.data.local.ThreadStateEntity
 import com.pinnacle.smsorganizer.data.model.SmsCategory
 import com.pinnacle.smsorganizer.data.model.SmsDeliveryStatus
+import com.pinnacle.smsorganizer.data.provider.ContactInfo
 import com.pinnacle.smsorganizer.data.provider.ContactReader
 import com.pinnacle.smsorganizer.data.provider.RawSms
 import com.pinnacle.smsorganizer.data.provider.SmsProviderReader
@@ -149,13 +150,17 @@ class FakeSmsSender : SmsSender(null) {
 }
 
 class FakeContactReader : ContactReader(null) {
-    private val contacts = mutableMapOf<String, String>()
+    private val contacts = mutableMapOf<String, ContactInfo>()
 
-    fun addContact(phone: String, name: String) {
-        contacts[phone] = name
+    fun addContact(phone: String, name: String, photoUri: String? = null) {
+        contacts[com.pinnacle.smsorganizer.domain.classifier.PhoneNumberNormalizer.canonicalKey(phone)] =
+            ContactInfo(displayName = name, photoUri = photoUri)
     }
 
-    override fun getContactName(phoneNumber: String): String? = contacts[phoneNumber]
+    override fun getContactInfo(phoneNumber: String): ContactInfo? =
+        contacts[com.pinnacle.smsorganizer.domain.classifier.PhoneNumberNormalizer.canonicalKey(phoneNumber)]
+
+    override fun getContactName(phoneNumber: String): String? = getContactInfo(phoneNumber)?.displayName
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -234,6 +239,23 @@ class SmsRepositoryTest {
         val updatedConv = repository.getConversations().first().first()
         assertEquals(SmsCategory.PERSONAL, updatedConv.category)
         assertTrue(updatedConv.hasUserCategoryOverride)
+    }
+
+    @Test
+    fun testUserCategoryOverride_MatchesNormalizedPhoneVariants() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        fakeSmsReader.setMessages(
+            listOf(RawSms(1, 405, "+91 98765 43210", now, "Hey there!", true, false))
+        )
+        fakeContactReader.addContact("09876543210", "Rahul", "content://contacts/photo/1")
+
+        // Override using local 10-digit variant
+        repository.overrideCategory("98765-43210", SmsCategory.TRANSACTIONS)
+
+        val conv = repository.getConversations().first().first()
+        assertEquals(SmsCategory.TRANSACTIONS, conv.category)
+        assertEquals("Rahul", conv.senderName)
+        assertEquals("content://contacts/photo/1", conv.senderPhotoUri)
     }
 
     @Test
