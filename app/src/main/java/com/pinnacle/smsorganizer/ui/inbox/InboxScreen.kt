@@ -24,10 +24,13 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,8 +57,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pinnacle.smsorganizer.PinnacleSmsApp
 import com.pinnacle.smsorganizer.data.model.SmsCategory
 import com.pinnacle.smsorganizer.diagnostics.SmsHandlerDiagnostics
+import com.pinnacle.smsorganizer.domain.classifier.MonthlyTransactionSummary
+import com.pinnacle.smsorganizer.domain.classifier.TransactionSummaryCalculator
 import com.pinnacle.smsorganizer.ui.components.CategoryOverrideDialog
 import com.pinnacle.smsorganizer.ui.components.DefaultSmsAppBanner
 import com.pinnacle.smsorganizer.ui.components.EmptyStateView
@@ -282,21 +288,48 @@ fun InboxScreen(
                 }
 
                 state.selectedCategory == SmsCategory.OTPS && !state.showArchived -> {
-                    if (state.recentOtps.isEmpty()) {
-                        EmptyStateView(
-                            category = SmsCategory.OTPS,
-                            isSearchActive = state.isSearchActive
-                        )
+                    val app = context.applicationContext as? PinnacleSmsApp
+                    val userSettings by (app?.preferences?.settings
+                        ?: kotlinx.coroutines.flow.flowOf(com.pinnacle.smsorganizer.data.local.UserSettings()))
+                        .collectAsState(initial = com.pinnacle.smsorganizer.data.local.UserSettings())
+                    val visibleOtps = if (userSettings.hideExpiredOtps) {
+                        state.recentOtps.filter { it.otpInfo?.isExpired() == false }
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(16.dp)
+                        state.recentOtps
+                    }
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
                         ) {
-                            items(state.recentOtps, key = { it.id }) { otpMessage ->
-                                OtpCard(
-                                    message = otpMessage,
-                                    modifier = Modifier.padding(bottom = 12.dp)
-                                )
+                            FilterChip(
+                                selected = userSettings.hideExpiredOtps,
+                                onClick = {
+                                    app?.preferences?.setHideExpiredOtps(!userSettings.hideExpiredOtps)
+                                },
+                                label = { Text("Hide expired OTPs") }
+                            )
+                        }
+
+                        if (visibleOtps.isEmpty()) {
+                            EmptyStateView(
+                                category = SmsCategory.OTPS,
+                                isSearchActive = state.isSearchActive
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                items(visibleOtps, key = { it.id }) { otpMessage ->
+                                    OtpCard(
+                                        message = otpMessage,
+                                        modifier = Modifier.padding(bottom = 12.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -310,7 +343,20 @@ fun InboxScreen(
                 }
 
                 else -> {
+                    val txSummaries = remember(state.selectedCategory, state.conversations) {
+                        if (state.selectedCategory == SmsCategory.TRANSACTIONS && !state.showArchived) {
+                            TransactionSummaryCalculator.summarizeConversationsCurrentMonth(state.conversations)
+                        } else {
+                            emptyList()
+                        }
+                    }
+
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        if (txSummaries.isNotEmpty()) {
+                            item(key = "monthly_tx_summary") {
+                                MonthlyTransactionSummaryCard(summaries = txSummaries)
+                            }
+                        }
                         items(state.conversations, key = { it.threadId }) { conversation ->
                             ConversationItem(
                                 conversation = conversation,
@@ -425,5 +471,60 @@ fun InboxScreen(
                 TextButton(onClick = { senderPendingBlock = null }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun MonthlyTransactionSummaryCard(summaries: List<MonthlyTransactionSummary>) {
+    val primary = summaries.firstOrNull() ?: return
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "This Month's Summary (${primary.transactionCount} recent alerts)",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Spent / Debited",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f)
+                    )
+                    Text(
+                        text = "${primary.currency}${"%.2f".format(primary.totalDebited)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Received / Credited",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f)
+                    )
+                    Text(
+                        text = "${primary.currency}${"%.2f".format(primary.totalCredited)}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
     }
 }

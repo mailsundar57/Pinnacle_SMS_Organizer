@@ -2,6 +2,7 @@ package com.pinnacle.smsorganizer.ui.settings
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -21,10 +22,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -53,10 +56,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.pinnacle.smsorganizer.PinnacleSmsApp
 import com.pinnacle.smsorganizer.data.local.AppPreferences
+import com.pinnacle.smsorganizer.data.local.SettingsBackupCodec
+import com.pinnacle.smsorganizer.data.local.SettingsBackupPayload
 import com.pinnacle.smsorganizer.data.local.ThemeMode
 import com.pinnacle.smsorganizer.data.model.SmsCategory
 import com.pinnacle.smsorganizer.diagnostics.SmsHandlerDiagnostics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,6 +95,72 @@ fun SettingsScreen(
         contactsGranted = granted
         if (granted) {
             app?.let { scope.launch { it.repository.refresh() } }
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null || app == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    val overrides = app.database.categoryOverrideDao().getAllOverrides()
+                        .associate { it.senderAddress to SmsCategory.fromString(it.category) }
+                    val blocked = app.database.blockedSenderDao().getAllBlocked().map { it.displayAddress }
+                    val payload = SettingsBackupPayload(
+                        themeMode = settings.themeMode,
+                        hideNotificationContentOnLockScreen = settings.hideNotificationContentOnLockScreen,
+                        hideExpiredOtps = settings.hideExpiredOtps,
+                        mutedCategories = settings.mutedCategories,
+                        categoryOverrides = overrides,
+                        blockedSenders = blocked
+                    )
+                    val encoded = SettingsBackupCodec.encode(payload)
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(encoded) }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            Toast.makeText(
+                context,
+                if (ok) "Settings & rules exported (no SMS content included)" else "Export failed",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null || app == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                try {
+                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: return@withContext false
+                    val payload = SettingsBackupCodec.decode(raw) ?: return@withContext false
+                    preferences.setThemeMode(payload.themeMode)
+                    preferences.setHideNotificationContentOnLockScreen(payload.hideNotificationContentOnLockScreen)
+                    preferences.setHideExpiredOtps(payload.hideExpiredOtps)
+                    preferences.setMutedCategories(payload.mutedCategories)
+                    payload.categoryOverrides.forEach { (sender, category) ->
+                        app.repository.overrideCategory(sender, category)
+                    }
+                    payload.blockedSenders.forEach { sender ->
+                        app.repository.blockSender(sender)
+                    }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            Toast.makeText(
+                context,
+                if (imported) "Settings & rules restored" else "Invalid backup file",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -218,6 +291,26 @@ fun SettingsScreen(
                     Icon(Icons.Default.Block, contentDescription = null)
                 },
                 modifier = Modifier.clickable { showBlockedDialog = true }
+            )
+
+            HorizontalDivider()
+
+            SectionHeader("Backup & Restore (Settings Only)")
+            ListItem(
+                headlineContent = { Text("Export settings & rules") },
+                supportingContent = { Text("Save theme, category overrides, and blocked list locally (no SMS text)") },
+                leadingContent = { Icon(Icons.Default.Upload, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    exportBackupLauncher.launch("pinnacle-sms-settings.txt")
+                }
+            )
+            ListItem(
+                headlineContent = { Text("Import settings & rules") },
+                supportingContent = { Text("Restore previously exported preferences and category rules") },
+                leadingContent = { Icon(Icons.Default.Download, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    importBackupLauncher.launch(arrayOf("text/plain", "*/*"))
+                }
             )
 
             HorizontalDivider()
