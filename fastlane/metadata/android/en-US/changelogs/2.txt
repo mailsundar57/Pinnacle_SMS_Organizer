@@ -1,0 +1,7 @@
+- Major everyday usability update (v1.1.0, Android 13+)
+- Fixed unread counts for newly arrived messages, active-thread notification suppression, and stable conversation categories
+- Added optional Contacts integration (names, photos, picker, live autocomplete, Call & Add to Contacts) with phone number normalization
+- Added MMS viewing/receiving support with inline image and attachment display
+- Added MessagingStyle notifications with inline Direct Reply and per-category mute controls
+- Added clickable links with safety prompt, delivery ticks, date headers, drafts, archive, sender blocking, and Dual-SIM support
+- Added persistent incremental classification cache for fast large inboxes, monthly transaction summary, hide expired OTPs toggle, settings export/import, Hindi localization, and offline crash log viewer

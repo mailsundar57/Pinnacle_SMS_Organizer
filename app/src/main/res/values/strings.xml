@@ -11,9 +11,18 @@
     <string name="otp_copied">OTP copied to clipboard</string>
     <string name="mark_as_read">Mark as read</string>
     <string name="mark_as_unread">Mark as unread</string>
+    <string name="mark_all_read">Mark all read</string>
     <string name="change_category">Change category</string>
+    <string name="archive_conversation">Archive</string>
+    <string name="unarchive_conversation">Unarchive</string>
+    <string name="block_sender">Block sender</string>
+    <string name="delete_conversation">Delete conversation</string>
+    <string name="new_message">New message</string>
+    <string name="settings">Settings</string>
     <string name="permission_required_title">SMS Permission Required</string>
     <string name="permission_required_desc">Pinnacle SMS Organizer organizes your SMS messages completely on-device. No data leaves your phone.</string>
     <string name="grant_permission">Grant Permission</string>
     <string name="demo_mode">Explore Demo Messages</string>
+    <string name="hide_expired_otps">Hide expired OTPs</string>
+    <string name="monthly_summary">This Month\'s Summary</string>
 </resources>

@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">पिनेकल SMS ऑर्गनाइज़र</string>
+    <string name="tab_all">सभी</string>
+    <string name="tab_personal">व्यक्तिगत</string>
+    <string name="tab_transactions">लेन-देन</string>
+    <string name="tab_otps">OTP</string>
+    <string name="tab_promotions">प्रचार</string>
+    <string name="tab_other">अन्य</string>
+    <string name="search_placeholder">प्रेषक, संदेश या कोड खोजें</string>
+    <string name="copy_otp">OTP कॉपी करें</string>
+    <string name="otp_copied">OTP क्लिपबोर्ड पर कॉपी हो गया</string>
+    <string name="mark_as_read">पढ़ा हुआ चिह्नित करें</string>
+    <string name="mark_as_unread">अपठित चिह्नित करें</string>
+    <string name="mark_all_read">सभी को पढ़ा हुआ चिह्नित करें</string>
+    <string name="change_category">श्रेणी बदलें</string>
+    <string name="archive_conversation">आर्काइव करें</string>
+    <string name="unarchive_conversation">आर्काइव से हटाएँ</string>
+    <string name="block_sender">प्रेषक को ब्लॉक करें</string>
+    <string name="delete_conversation">वार्तालाप हटाएँ</string>
+    <string name="new_message">नया संदेश</string>
+    <string name="settings">सेटिंग्स</string>
+    <string name="permission_required_title">SMS अनुमति आवश्यक है</string>
+    <string name="permission_required_desc">पिनेकल SMS ऑर्गनाइज़र आपके सभी संदेशों को पूरी तरह आपके फ़ोन पर व्यवस्थित करता है। कोई भी डेटा बाहर नहीं भेजा जाता।</string>
+    <string name="grant_permission">अनुमति दें</string>
+    <string name="demo_mode">डेमो संदेश देखें</string>
+    <string name="hide_expired_otps">समाप्त OTP छिपाएँ</string>
+    <string name="monthly_summary">इस महीने का सारांश</string>
+</resources>

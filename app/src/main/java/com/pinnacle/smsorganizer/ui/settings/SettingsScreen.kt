@@ -1,6 +1,7 @@
 package com.pinnacle.smsorganizer.ui.settings
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -60,6 +61,7 @@ import com.pinnacle.smsorganizer.data.local.SettingsBackupCodec
 import com.pinnacle.smsorganizer.data.local.SettingsBackupPayload
 import com.pinnacle.smsorganizer.data.local.ThemeMode
 import com.pinnacle.smsorganizer.data.model.SmsCategory
+import com.pinnacle.smsorganizer.diagnostics.LocalCrashLogger
 import com.pinnacle.smsorganizer.diagnostics.SmsHandlerDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -79,6 +81,7 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showBlockedDialog by remember { mutableStateOf(false) }
+    var showCrashLogDialog by remember { mutableStateOf(false) }
     val blockedSenders by (app?.repository?.observeBlockedSenders()
         ?: kotlinx.coroutines.flow.flowOf(emptyList())).collectAsState(initial = emptyList())
     var contactsGranted by remember {
@@ -325,6 +328,14 @@ fun SettingsScreen(
                 modifier = Modifier.clickable { showDiagnosticsDialog = true }
             )
             ListItem(
+                headlineContent = { Text("Local crash log") },
+                supportingContent = { Text("View or share sanitized crash traces for offline bug reports") },
+                leadingContent = {
+                    Icon(Icons.Default.BugReport, contentDescription = null)
+                },
+                modifier = Modifier.clickable { showCrashLogDialog = true }
+            )
+            ListItem(
                 headlineContent = { Text("Privacy & Scope") },
                 supportingContent = {
                     Text(
@@ -438,6 +449,49 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showBlockedDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showCrashLogDialog) {
+        val logText = remember(showCrashLogDialog) { LocalCrashLogger.readLog(context) }
+        AlertDialog(
+            onDismissRequest = { showCrashLogDialog = false },
+            title = { Text("Local crash log") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = logText.ifBlank { "No crashes recorded on this device." },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                if (logText.isNotBlank()) {
+                    TextButton(onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Pinnacle SMS Organizer Crash Log")
+                            putExtra(Intent.EXTRA_TEXT, logText)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share crash log"))
+                    }) { Text("Share") }
+                } else {
+                    TextButton(onClick = { showCrashLogDialog = false }) { Text("Close") }
+                }
+            },
+            dismissButton = {
+                if (logText.isNotBlank()) {
+                    TextButton(onClick = {
+                        LocalCrashLogger.clearLog(context)
+                        showCrashLogDialog = false
+                        Toast.makeText(context, "Crash log cleared", Toast.LENGTH_SHORT).show()
+                    }) { Text("Clear") }
+                }
             }
         )
     }

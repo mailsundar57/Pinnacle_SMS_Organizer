@@ -16,6 +16,7 @@ import com.pinnacle.smsorganizer.data.provider.SmsSender
 import com.pinnacle.smsorganizer.data.receiver.SmsNotificationManager
 import com.pinnacle.smsorganizer.data.repository.SmsRepository
 import com.pinnacle.smsorganizer.data.repository.SmsRepositoryImpl
+import com.pinnacle.smsorganizer.diagnostics.LocalCrashLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +46,7 @@ class PinnacleSmsApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        LocalCrashLogger.install(this)
         database = SmsDatabase.getInstance(this)
         preferences = AppPreferences(this)
         val smsProviderReader = SmsProviderReader(this)
