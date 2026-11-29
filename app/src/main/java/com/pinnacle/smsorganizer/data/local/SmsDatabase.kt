@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 
 @Database(
     entities = [
@@ -22,13 +23,17 @@ abstract class SmsDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: SmsDatabase? = null
 
+        val MIGRATIONS: Array<Migration> = emptyArray()
+
         fun getInstance(context: Context): SmsDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     SmsDatabase::class.java,
                     "pinnacle_sms_organizer.db"
-                ).fallbackToDestructiveMigration().build()
+                )
+                    .addMigrations(*MIGRATIONS)
+                    .build()
                 INSTANCE = instance
                 instance
             }

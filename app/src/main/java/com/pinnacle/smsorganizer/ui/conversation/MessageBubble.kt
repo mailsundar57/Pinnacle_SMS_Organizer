@@ -56,7 +56,7 @@ import java.util.Locale
 fun MessageBubble(
     message: SmsMessage,
     onRetry: ((SmsMessage) -> Unit)? = null,
-    onLongPressDelete: ((SmsMessage) -> Unit)? = null,
+    onLongPress: ((SmsMessage) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -92,7 +92,7 @@ fun MessageBubble(
                 .background(bubbleColor)
                 .combinedClickable(
                     onClick = {},
-                    onLongClick = { onLongPressDelete?.invoke(message) }
+                    onLongClick = { onLongPress?.invoke(message) }
                 )
                 .padding(14.dp)
         ) {

@@ -14,12 +14,15 @@ import com.pinnacle.smsorganizer.data.repository.SmsRepository
 import com.pinnacle.smsorganizer.data.repository.SmsRepositoryImpl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class PinnacleSmsApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var observerDebounceJob: Job? = null
 
     lateinit var database: SmsDatabase
         private set
@@ -56,7 +59,15 @@ class PinnacleSmsApp : Application() {
                 true,
                 object : ContentObserver(Handler(Looper.getMainLooper())) {
                     override fun onChange(selfChange: Boolean) {
-                        appScope.launch { repository.refresh() }
+                        val impl = repository as? SmsRepositoryImpl
+                        if (impl?.shouldSuppressExternalRefresh() == true) {
+                            return
+                        }
+                        observerDebounceJob?.cancel()
+                        observerDebounceJob = appScope.launch {
+                            delay(250L)
+                            repository.refresh()
+                        }
                     }
                 }
             )

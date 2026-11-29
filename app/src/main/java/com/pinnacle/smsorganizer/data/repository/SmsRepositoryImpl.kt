@@ -45,6 +45,17 @@ class SmsRepositoryImpl(
     private var cachedKey: CacheKey? = null
     private var cachedMessages: List<SmsMessage> = emptyList()
 
+    @Volatile
+    private var suppressObserverUntilMillis: Long = 0L
+
+    fun shouldSuppressExternalRefresh(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return nowMillis < suppressObserverUntilMillis
+    }
+
+    private fun markSelfWrite(windowMs: Long = 1000L) {
+        suppressObserverUntilMillis = System.currentTimeMillis() + windowMs
+    }
+
     override fun hasSmsPermission(): Boolean {
         return smsProviderReader.hasReadSmsPermission()
     }
@@ -74,10 +85,10 @@ class SmsRepositoryImpl(
                 return cachedMessages
             }
         }
-        val loaded = if (isDemo || !hasPerm) {
-            SampleDataProvider.getSampleMessages()
-        } else {
-            fetchRealMessages()
+        val loaded = when {
+            isDemo -> SampleDataProvider.getSampleMessages()
+            !hasPerm -> emptyList()
+            else -> fetchRealMessages()
         }
         synchronized(cacheLock) {
             cachedKey = key
@@ -118,18 +129,35 @@ class SmsRepositoryImpl(
                 val latest = sortedMessages.first()
                 val threadState = threadStateMap[threadId]
 
-                val isRead = threadState?.isReadOverride ?: sortedMessages.all { it.isRead }
-                val unreadCount = if (isRead) 0 else sortedMessages.count { !it.isRead }
+                // Bug 0.1 fix: Only apply local isReadOverride to messages received at or before updatedAt.
+                // Any newer message (date > updatedAt) uses its real system read state so new arrivals show unread!
+                val effectiveMessages = if (threadState?.isReadOverride != null) {
+                    val overrideRead = threadState.isReadOverride
+                    val overrideAt = threadState.updatedAt
+                    sortedMessages.map { msg ->
+                        if (msg.date <= overrideAt) msg.copy(isRead = overrideRead) else msg
+                    }
+                } else {
+                    sortedMessages
+                }
+
+                val unreadCount = effectiveMessages.count { !it.isRead }
+                val isRead = unreadCount == 0
                 val isPinned = threadState?.isPinned ?: false
 
                 val overrideCategory = overrideMap[latest.address.trim().uppercase()]
-                val finalCategory = overrideCategory ?: latest.category
+                // Bug 0.7 fix: Stable conversation category instead of flipping on every single message
+                val finalCategory = SmsClassifier.classifyConversation(
+                    messagesDescending = effectiveMessages,
+                    address = latest.address,
+                    userOverrideCategory = overrideCategory
+                )
 
                 SmsConversation(
                     threadId = threadId,
                     address = latest.address,
                     senderName = latest.senderName,
-                    latestMessage = latest.copy(category = finalCategory),
+                    latestMessage = latest.copy(category = finalCategory, isRead = effectiveMessages.first().isRead),
                     messageCount = messages.size,
                     unreadCount = unreadCount,
                     isRead = isRead,
@@ -174,26 +202,30 @@ class SmsRepositoryImpl(
             }
             val threadState = threadStates.firstOrNull { it.threadId == threadId }
 
-            val messages = if (isDemo || !hasSmsPermission()) {
-                SampleDataProvider.getSampleThreadConversation(threadId)
-            } else {
-                fetchRealThreadMessages(threadId, overrideMap)
+            val messages = when {
+                isDemo -> SampleDataProvider.getSampleThreadConversation(threadId)
+                !hasSmsPermission() -> emptyList()
+                else -> fetchRealThreadMessages(threadId, overrideMap)
             }
 
-            val isThreadReadOverride = threadState?.isReadOverride
+            val overrideRead = threadState?.isReadOverride
+            val overrideAt = threadState?.updatedAt ?: 0L
 
             messages.map { msg ->
                 val override = overrideMap[msg.address.trim().uppercase()]
                 val cat = override ?: msg.category
-                val isRead = isThreadReadOverride ?: msg.isRead
+                val isRead = if (overrideRead != null && msg.date <= overrideAt) overrideRead else msg.isRead
                 msg.copy(category = cat, isRead = isRead)
             }.sortedBy { it.date }
         }.flowOn(ioDispatcher)
     }
 
     override fun getOtps(): Flow<List<SmsMessage>> {
-        return getConversations(categoryFilter = SmsCategory.OTPS).map { conversations ->
-            conversations.map { it.latestMessage }
+        return combine(
+            demoModeFlow,
+            refreshTrigger
+        ) { isDemo, refreshVersion ->
+            getCachedOrLoadMessages(refreshVersion, isDemo)
                 .filter { it.otpInfo != null }
                 .sortedByDescending { it.date }
         }.flowOn(ioDispatcher)
@@ -218,18 +250,20 @@ class SmsRepositoryImpl(
 
     override suspend fun markConversationRead(threadId: Long, isRead: Boolean) {
         withContext(ioDispatcher) {
-            // Attempt system sync if default SMS app
+            // Attempt system sync if default SMS app (suppress self-triggered ContentObserver reload)
             if (isDefaultSmsApp()) {
+                markSelfWrite()
                 smsProviderReader.markAsReadInSystem(threadId, isRead)
             }
 
-            // Always persist locally in Room so the user's action takes immediate effect
+            // Always persist locally in Room with current timestamp so newer messages still show unread
             val existing = threadStateDao.getThreadState(threadId)
             threadStateDao.setThreadState(
                 ThreadStateEntity(
                     threadId = threadId,
                     isReadOverride = isRead,
-                    isPinned = existing?.isPinned ?: false
+                    isPinned = existing?.isPinned ?: false,
+                    updatedAt = System.currentTimeMillis()
                 )
             )
         }

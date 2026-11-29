@@ -22,8 +22,17 @@ data class ConversationUiState(
     val category: SmsCategory = SmsCategory.OTHER,
     val messages: List<SmsMessage> = emptyList(),
     val isRead: Boolean = true,
-    val showCategoryDialog: Boolean = false
-)
+    val showCategoryDialog: Boolean = false,
+    val hasSmsPermission: Boolean = true,
+    val isDefaultSmsApp: Boolean = false,
+    val isDemoMode: Boolean = false
+) {
+    val canSendSms: Boolean
+        get() = isDefaultSmsApp && !isDemoMode
+
+    val canDeleteSms: Boolean
+        get() = isDefaultSmsApp && !isDemoMode
+}
 
 class ConversationViewModel(
     private val threadId: Long,
@@ -35,8 +44,9 @@ class ConversationViewModel(
 
     val uiState: StateFlow<ConversationUiState> = combine(
         repository.getMessagesForThread(threadId),
+        repository.isDemoModeEnabled(),
         _showCategoryDialog
-    ) { messages, showDialog ->
+    ) { messages, isDemo, showDialog ->
         val latest = messages.lastOrNull()
         val cat = latest?.category ?: SmsCategory.OTHER
         val name = latest?.senderName
@@ -50,14 +60,19 @@ class ConversationViewModel(
             category = cat,
             messages = messages,
             isRead = isRead,
-            showCategoryDialog = showDialog
+            showCategoryDialog = showDialog,
+            hasSmsPermission = repository.hasSmsPermission(),
+            isDefaultSmsApp = repository.isDefaultSmsApp(),
+            isDemoMode = isDemo
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = ConversationUiState(
             threadId = threadId,
-            address = address
+            address = address,
+            hasSmsPermission = repository.hasSmsPermission(),
+            isDefaultSmsApp = repository.isDefaultSmsApp()
         )
     )
 

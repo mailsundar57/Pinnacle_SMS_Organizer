@@ -337,12 +337,69 @@ class SmsRepositoryTest {
     }
 
     @Test
-    fun testFallbackToSampleData_WhenPermissionDenied() = runTest(testDispatcher) {
+    fun testNoFakeSampleData_WhenPermissionDeniedAndDemoModeOff() = runTest(testDispatcher) {
         fakeSmsReader.setPermission(false)
 
-        // Should return sample messages
-        val conversations = repository.getConversations().first()
-        assertTrue("Should return sample conversations when permission is false", conversations.isNotEmpty())
+        // Bug 0.2 fix: Must NOT silently show fake sample data unless demo mode is explicitly enabled
+        val realConversations = repository.getConversations().first()
+        assertTrue("Should return empty when permission is denied and demo mode is off", realConversations.isEmpty())
+
+        repository.setDemoMode(true)
+        val demoConversations = repository.getConversations().first()
+        assertTrue("Should return sample conversations when demo mode is enabled", demoConversations.isNotEmpty())
+    }
+
+    @Test
+    fun testNewMessageAfterMarkRead_ShowsAsUnread() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        val olderMsg = RawSms(1, 601, "+15551230000", now - 60_000L, "Older message", isRead = false, isFromMe = false)
+        fakeSmsReader.setMessages(listOf(olderMsg))
+
+        // Open/mark conversation as read at ~now
+        repository.markConversationRead(601L, isRead = true)
+        val afterRead = repository.getConversations().first().first()
+        assertTrue(afterRead.isRead)
+        assertEquals(0, afterRead.unreadCount)
+
+        // New unread message arrives strictly AFTER the read override timestamp
+        val newerMsg = RawSms(2, 601, "+15551230000", System.currentTimeMillis() + 5_000L, "Are you there?", isRead = false, isFromMe = false)
+        fakeSmsReader.setMessages(listOf(olderMsg, newerMsg))
+        repository.refresh()
+
+        val afterNewArrival = repository.getConversations().first().first()
+        assertFalse("New arrival after mark-read must appear unread", afterNewArrival.isRead)
+        assertEquals(1, afterNewArrival.unreadCount)
+    }
+
+    @Test
+    fun testConversationCategory_StableForBankWithExpiredOtpAndTransactions() = runTest(testDispatcher) {
+        val now = System.currentTimeMillis()
+        val twoHoursAgo = now - 2 * 60 * 60 * 1000L
+        fakeSmsReader.setMessages(
+            listOf(
+                RawSms(1, 602, "VK-HDFCBK", twoHoursAgo, "Rs. 500 debited from A/C XX1234", true, false),
+                RawSms(2, 602, "VK-HDFCBK", twoHoursAgo + 1000L, "Rs. 1,200 debited from A/C XX1234", true, false),
+                // Expired OTP (30 mins ago, 10 min validity) is newest message, but thread stays TRANSACTIONS
+                RawSms(3, 602, "VK-HDFCBK", now - 30 * 60 * 1000L, "Your OTP for HDFC Bank is 492019. Valid for 10 mins.", true, false)
+            )
+        )
+
+        val conv = repository.getConversations().first().first()
+        assertEquals(SmsCategory.TRANSACTIONS, conv.category)
+
+        // Dedicated OTP tab still surfaces the OTP message directly
+        val otps = repository.getOtps().first()
+        assertEquals(1, otps.size)
+        assertEquals("492019", otps.first().otpInfo?.code)
+    }
+
+    @Test
+    fun testSelfWriteSuppression_ActivatesOnSystemMarkRead() = runTest(testDispatcher) {
+        fakeSmsReader.setDefaultSmsApp(true)
+        assertFalse(repository.shouldSuppressExternalRefresh())
+
+        repository.markConversationRead(101L, isRead = true)
+        assertTrue(repository.shouldSuppressExternalRefresh())
     }
 
     @Test

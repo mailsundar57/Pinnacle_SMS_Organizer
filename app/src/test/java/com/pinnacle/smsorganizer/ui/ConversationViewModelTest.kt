@@ -73,6 +73,27 @@ class ConversationViewModelTest {
         assertFalse(state.isLoading)
         assertEquals(2, state.messages.size)
         assertTrue(state.isRead)
+        assertTrue(state.canSendSms)
+        assertTrue(state.canDeleteSms)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun readOnlyAndDemoMode_disableSendingAndDeleting() = runTest(testDispatcher) {
+        val collectJob = launch { viewModel.uiState.collect() }
+        advanceUntilIdle()
+
+        fakeSmsReader.setDefaultSmsApp(false)
+        repository.refresh()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.canSendSms)
+        assertFalse(viewModel.uiState.value.canDeleteSms)
+
+        fakeSmsReader.setDefaultSmsApp(true)
+        repository.setDemoMode(true)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.canSendSms)
 
         collectJob.cancel()
     }

@@ -217,7 +217,8 @@ fun SmsOrganizerNavGraph(
 
             ConversationScreen(
                 viewModel = conversationViewModel,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackStack() },
+                onRequestDefaultSms = onRequestDefaultSms
             )
         }
     }

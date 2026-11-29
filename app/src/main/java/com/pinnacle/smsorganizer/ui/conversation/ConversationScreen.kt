@@ -1,12 +1,19 @@
 package com.pinnacle.smsorganizer.ui.conversation
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -18,9 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -29,6 +41,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -38,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,18 +62,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pinnacle.smsorganizer.data.model.SmsMessage
+import com.pinnacle.smsorganizer.data.receiver.ActiveConversationTracker
 import com.pinnacle.smsorganizer.domain.classifier.SmsSegmentCalculator
 import com.pinnacle.smsorganizer.ui.components.CategoryBadge
 import com.pinnacle.smsorganizer.ui.components.CategoryOverrideDialog
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConversationScreen(
     viewModel: ConversationViewModel,
     onNavigateBack: () -> Unit,
+    onRequestDefaultSms: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -67,8 +87,21 @@ fun ConversationScreen(
     val listState = rememberLazyListState()
     var showMenu by remember { mutableStateOf(false) }
     var draftText by remember { mutableStateOf("") }
+    var selectedMessageForActions by remember { mutableStateOf<SmsMessage?>(null) }
+    var messageForDetails by remember { mutableStateOf<SmsMessage?>(null) }
     var messagePendingDelete by remember { mutableStateOf<SmsMessage?>(null) }
     var showDeleteThreadDialog by remember { mutableStateOf(false) }
+
+    // Track active thread & clear any pending notifications for this thread
+    DisposableEffect(state.threadId) {
+        ActiveConversationTracker.setActiveThread(state.threadId)
+        ActiveConversationTracker.cancelNotificationForThread(context, state.threadId)
+        onDispose {
+            if (ActiveConversationTracker.getActiveThread() == state.threadId) {
+                ActiveConversationTracker.setActiveThread(null)
+            }
+        }
+    }
 
     // Scroll to bottom when messages are loaded
     LaunchedEffect(state.messages.size) {
@@ -150,18 +183,20 @@ fun ConversationScreen(
                                     viewModel.openCategoryDialog()
                                 }
                             )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Delete Conversation",
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    showDeleteThreadDialog = true
-                                }
-                            )
+                            if (state.canDeleteSms) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Delete Conversation",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        showDeleteThreadDialog = true
+                                    }
+                                )
+                            }
                         }
                     }
                 },
@@ -171,23 +206,30 @@ fun ConversationScreen(
             )
         },
         bottomBar = {
-            InlineReplyBar(
-                draftText = draftText,
-                onDraftChanged = { draftText = it },
-                onSend = {
-                    val toSend = draftText
-                    viewModel.sendMessage(
-                        body = toSend,
-                        onQueued = {
-                            draftText = ""
-                            Toast.makeText(context, "SMS queued for sending.", Toast.LENGTH_SHORT).show()
-                        },
-                        onError = { reason ->
-                            Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
-                        }
-                    )
-                }
-            )
+            if (state.canSendSms) {
+                InlineReplyBar(
+                    draftText = draftText,
+                    onDraftChanged = { draftText = it },
+                    onSend = {
+                        val toSend = draftText
+                        viewModel.sendMessage(
+                            body = toSend,
+                            onQueued = {
+                                draftText = ""
+                                Toast.makeText(context, "SMS queued for sending.", Toast.LENGTH_SHORT).show()
+                            },
+                            onError = { reason ->
+                                Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
+                            }
+                        )
+                    }
+                )
+            } else {
+                ReadOnlyReplyBanner(
+                    isDemoMode = state.isDemoMode,
+                    onRequestDefaultSms = onRequestDefaultSms
+                )
+            }
         },
         modifier = modifier
     ) { innerPadding ->
@@ -196,30 +238,56 @@ fun ConversationScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (state.isLoading) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
+            when {
+                state.isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(state.messages, key = { it.id }) { message ->
-                        MessageBubble(
-                            message = message,
-                            onRetry = { failedMessage ->
-                                viewModel.retryMessage(failedMessage) { reason ->
-                                    Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            onLongPressDelete = { msg ->
-                                messagePendingDelete = msg
-                            }
+
+                !state.hasSmsPermission && !state.isDemoMode -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "SMS permission is required to view this conversation.",
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center
                         )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(onClick = onRequestDefaultSms) {
+                            Text("Grant SMS Access")
+                        }
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(state.messages, key = { it.id }) { message ->
+                            MessageBubble(
+                                message = message,
+                                onRetry = if (state.canSendSms) {
+                                    { failedMessage ->
+                                        viewModel.retryMessage(failedMessage) { reason ->
+                                            Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                } else null,
+                                onLongPress = { msg ->
+                                    selectedMessageForActions = msg
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -233,6 +301,94 @@ fun ConversationScreen(
                 )
             }
         }
+    }
+
+    // Message long-press action menu (Copy, Share, Details, Delete)
+    selectedMessageForActions?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { selectedMessageForActions = null },
+            title = { Text("Message options") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ListItem(
+                        headlineContent = { Text("Copy text") },
+                        leadingContent = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            selectedMessageForActions = null
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("SMS", msg.body))
+                            Toast.makeText(context, "Message copied", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                    ListItem(
+                        headlineContent = { Text("Share") },
+                        leadingContent = { Icon(Icons.Default.Share, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            selectedMessageForActions = null
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, msg.body)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share message"))
+                        }
+                    )
+                    ListItem(
+                        headlineContent = { Text("Message details") },
+                        leadingContent = { Icon(Icons.Default.Info, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            selectedMessageForActions = null
+                            messageForDetails = msg
+                        }
+                    )
+                    if (state.canDeleteSms) {
+                        ListItem(
+                            headlineContent = {
+                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                            },
+                            leadingContent = {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                selectedMessageForActions = null
+                                messagePendingDelete = msg
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedMessageForActions = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // Message details dialog
+    messageForDetails?.let { msg ->
+        val formattedTime = remember(msg.date) {
+            SimpleDateFormat("MMM d, yyyy • h:mm:ss a", Locale.getDefault()).format(Date(msg.date))
+        }
+        AlertDialog(
+            onDismissRequest = { messageForDetails = null },
+            title = { Text("Message details") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Type: ${if (msg.isFromMe) "Sent SMS" else "Received SMS"}")
+                    Text("Address: ${msg.address}")
+                    Text("Time: $formattedTime")
+                    Text("Category: ${msg.category.title}")
+                    if (msg.isFromMe) {
+                        Text("Status: ${msg.deliveryStatus.name}")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { messageForDetails = null }) { Text("Close") }
+            }
+        )
     }
 
     messagePendingDelete?.let { msg ->
@@ -284,6 +440,47 @@ fun ConversationScreen(
                 TextButton(onClick = { showDeleteThreadDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun ReadOnlyReplyBanner(
+    isDemoMode: Boolean,
+    onRequestDefaultSms: () -> Unit
+) {
+    Surface(
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = if (isDemoMode) {
+                        "Demo mode — Sending is disabled."
+                    } else {
+                        "Read-only mode — Set as default SMS app to reply."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isDemoMode) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    TextButton(onClick = onRequestDefaultSms) {
+                        Text("Set default")
+                    }
+                }
+            }
+        }
     }
 }
 

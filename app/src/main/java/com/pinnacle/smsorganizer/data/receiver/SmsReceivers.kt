@@ -47,18 +47,21 @@ class SmsReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val threadId = Telephony.Threads.getOrCreateThreadId(appContext, address)
+                val isCurrentlyOpen = ActiveConversationTracker.isThreadActive(threadId)
                 val values = ContentValues().apply {
                     put(Telephony.Sms.ADDRESS, address)
                     put(Telephony.Sms.BODY, body)
                     put(Telephony.Sms.DATE, receivedAt)
                     put(Telephony.Sms.DATE_SENT, receivedAt)
-                    put(Telephony.Sms.READ, 0)
-                    put(Telephony.Sms.SEEN, 0)
+                    put(Telephony.Sms.READ, if (isCurrentlyOpen) 1 else 0)
+                    put(Telephony.Sms.SEEN, if (isCurrentlyOpen) 1 else 0)
                     put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
                     put(Telephony.Sms.THREAD_ID, threadId)
                 }
                 appContext.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
-                showNotification(appContext, threadId, address, body, receivedAt)
+                if (!isCurrentlyOpen) {
+                    showNotification(appContext, threadId, address, body, receivedAt)
+                }
             } catch (_: SecurityException) {
                 // Can occur if the user revoked SMS access while the app was backgrounded.
             } catch (_: IllegalArgumentException) {
@@ -88,7 +91,7 @@ class SmsReceiver : BroadcastReceiver() {
                 NotificationManager.IMPORTANCE_HIGH
             )
         )
-        val notificationId = (threadId.hashCode() * 31 + id.toInt()) and 0x7FFFFFFF
+        val notificationId = ActiveConversationTracker.notificationIdForThread(threadId)
         val openConversationIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_THREAD_ID, threadId)

@@ -1,6 +1,7 @@
 package com.pinnacle.smsorganizer.domain.classifier
 
 import com.pinnacle.smsorganizer.data.model.SmsCategory
+import com.pinnacle.smsorganizer.data.model.SmsMessage
 
 object SmsClassifier {
 
@@ -166,5 +167,50 @@ object SmsClassifier {
         }
         val lettersOnly = address.filter { it.isLetter() }
         return lettersOnly.length >= 4 && !address.startsWith("+")
+    }
+
+    /**
+     * Computes a stable conversation-level category across recent messages in a thread.
+     * - User override always wins.
+     * - If the latest message is an active (unexpired) OTP, surfaces as OTPS.
+     * - Otherwise uses a majority vote over up to the 10 most recent messages (ignoring expired OTPs
+     *   when non-OTP messages like Transactions exist from the same bank/service sender), so a bank
+     *   thread does not flip back and forth between Transactions and OTPs.
+     */
+    fun classifyConversation(
+        messagesDescending: List<SmsMessage>,
+        address: String,
+        userOverrideCategory: SmsCategory? = null,
+        nowMillis: Long = System.currentTimeMillis()
+    ): SmsCategory {
+        if (userOverrideCategory != null) return userOverrideCategory
+        val latest = messagesDescending.firstOrNull() ?: return SmsCategory.OTHER
+
+        // Active (unexpired) OTP as latest message takes immediate priority
+        val latestOtp = latest.otpInfo
+        if (latest.category == SmsCategory.OTPS && latestOtp != null && !latestOtp.isExpired(nowMillis)) {
+            return SmsCategory.OTPS
+        }
+
+        val recent = messagesDescending.take(10)
+        // Prefer non-OTP dominant category when sender sends both OTPs and regular notifications (e.g. banks)
+        val nonOtpCategories = recent.map { it.category }.filter { it != SmsCategory.OTPS }
+        val pool = nonOtpCategories.ifEmpty { recent.map { it.category } }
+
+        val counts = pool.groupingBy { it }.eachCount()
+        val priorityOrder = listOf(
+            SmsCategory.TRANSACTIONS,
+            SmsCategory.PERSONAL,
+            SmsCategory.PROMOTIONS,
+            SmsCategory.OTPS,
+            SmsCategory.OTHER
+        )
+
+        return counts.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<SmsCategory, Int>> { it.value }
+                    .thenBy { priorityOrder.indexOf(it.key) }
+            )
+            .firstOrNull()?.key ?: latest.category
     }
 }
